@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StageTrellis</title>
+<meta name="theme-color" content="#0a0d12">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="workspace.css">
+</head>
+<body>
+<section class="startup" id="startup" hidden aria-labelledby="startup-title">
+  <div class="startup-content">
+    <img src="favicon.svg" alt="" width="76" height="76">
+    <h1 id="startup-title">StageTrellis</h1>
+    <div class="startup-progress" aria-hidden="true"></div>
+    <p id="startup-status" role="status"></p>
+    <button class="btn" id="startup-retry" type="button" hidden>Retry startup</button>
+  </div>
+</section>
+<main id="terms-gate" class="terms-gate" aria-labelledby="terms-title">
+  <section class="terms-card">
+    <div class="terms-brand"><span class="brand-mark" aria-hidden="true"></span><span>STAGETRELLIS</span><span class="terms-beta">BETA</span></div>
+    <h1 id="terms-title">Terms of Use &amp; Beta Disclaimer</h1>
+    <p class="terms-intro">Please review and accept these terms before opening StageTrellis. The program is provided free of charge.</p>
+    <div class="terms-copy" tabindex="0" aria-label="Terms of use">
+      <section>
+        <h2>1. Beta software; no warranty</h2>
+        <p>StageTrellis is unfinished beta software. It may contain errors, stop working, behave unexpectedly, or be unavailable. It is provided “AS IS” and “AS AVAILABLE.” To the extent allowed by applicable law, we make no promise that it will be error-free, secure, continuous, or suitable for a particular purpose.</p>
+      </section>
+      <section>
+        <h2>2. Equipment and live productions</h2>
+        <p>The program can send commands to connected ATEM switchers and cameras. Check your equipment, connections, and settings before use, and keep any backups you need. StageTrellis is not certified for safety-critical, emergency, medical, or other mission-critical use. Do not rely on it as the sole means of controlling a live or high-stakes production.</p>
+      </section>
+      <section>
+        <h2>3. Responsibility and limits</h2>
+        <p>By choosing “I Agree,” you acknowledge that this is beta software and accept the risks of using it. To the extent permitted by applicable law, we are not responsible for losses or damage arising from use of, inability to use, or reliance on StageTrellis, including indirect or consequential loss such as lost revenue, broadcast interruption, or damaged data or equipment.</p>
+        <p>Nothing here excludes or limits rights or liability that applicable law does not allow to be excluded or limited. The effect of these terms depends on the law that applies; this screen cannot guarantee that every provision is enforceable.</p>
+      </section>
+      <section>
+        <h2>4. Your use</h2>
+        <p>You are responsible for using the program lawfully, choosing appropriate equipment and safeguards, and confirming any switcher or camera changes before a production.</p>
+      </section>
+      <section>
+        <h2>5. Acceptance record and privacy</h2>
+        <p>This browser stores the terms version and the date and time you accepted. That record stays in this browser profile and is not sent to us. It does not identify or verify who clicked the button. Clearing this browser’s site data will show this screen again.</p>
+      </section>
+      <section>
+        <h2>6. Program and third-party credit</h2>
+        <p>We created and maintain StageTrellis. Our credit applies to this program only; third-party libraries, brands, devices, and media remain credited to their respective owners.</p>
+      </section>
+    </div>
+    <p id="terms-status" class="terms-status" role="status" aria-live="polite" hidden></p>
+    <label class="terms-consent"><input id="terms-checkbox" type="checkbox"><span>I have read and agree to the Terms of Use &amp; Beta Disclaimer.</span></label>
+    <button id="terms-accept" class="btn accent terms-accept" type="button" disabled>I Agree — Continue</button>
+    <p class="terms-version">Terms version 1 · Acceptance is saved in this browser</p>
+  </section>
+</main>
+<div id="app" hidden></div>
+<script src="terms-gate.js"></script>
+</body>
+</html>

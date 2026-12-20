@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StageTrellis · Live production for church services</title>
+  <meta name="description" content="Rehearse a service, switch cameras and follow your rundown with StageTrellis. An offline operator guide with video lessons and a printable checklist.">
+  <link rel="stylesheet" href="guide.css">
+  <link rel="icon" href="mark.svg">
+  <script src="guide.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <a class="brand" href="#top"><img width="36" height="36" src="mark.svg" alt="">StageTrellis</a>
+  <nav aria-label="Operator resources">
+    <a href="#lessons">Videos</a><a href="#guide">Manual</a><a href="#check">Rehearsal</a><a href="#release">Release notes</a>
+  </nav>
+</header>
+<main id="main">
+  <section class="hero">
+    <div>
+      <p class="tag">Operator guide &nbsp; / &nbsp; 0.8.0 beta</p>
+      <h1>Run your first <em>live service.</em></h1>
+      <p>Practice camera changes, prepare a rundown and check the mix before Sunday. Start with the virtual switcher or connect a Blackmagic ATEM.</p>
+      <div class="actions"><a class="primary" href="#lessons">Watch the lessons <span aria-hidden="true">↓</span></a><a href="#guide">Read the manual</a></div>
+    </div>
+    <figure>
+      <a href="desk.png" aria-label="Open the full-size StageTrellis workspace"><img width="1440" height="810" src="desk.png" alt="A virtual rehearsal showing Welcome on Program and Worship in Preview, above two rows of switcher controls."></a>
+      <figcaption><span class="live">● &nbsp;Program</span><span class="next">▲ &nbsp;Preview</span>Virtual rehearsal</figcaption>
+    </figure>
+  </section>
+  <section id="lessons">
+    <p class="tag">01 &nbsp; / &nbsp; Video lessons</p>
+    <h2>Follow a rehearsal</h2>
+    <p>Both silent walkthroughs use simulated inputs. Follow the yellow outline and the captions below the controls.</p>
+    <div class="lessons">
+      <article>
+        <video controls playsinline preload="metadata" poster="switching.png" aria-label="Switch between camera sources" aria-describedby="switch-text" src="switching.mp4"></video>
+        <h3>Make your first transition</h3>
+        <p id="switch-text">37 seconds &nbsp; · &nbsp; <a href="switching.txt">Read the switching transcript</a></p>
+      </article>
+      <article>
+        <video controls playsinline preload="metadata" poster="rundown.png" aria-label="Prepare and run service cues" aria-describedby="run-text" src="rundown.mp4"></video>
+        <h3>Build a service rundown</h3>
+        <p id="run-text">38 seconds &nbsp; · &nbsp; <a href="rundown.txt">Read the rundown transcript</a></p>
+      </article>
+    </div>
+  </section>
+  <section id="guide" class="split">
+    <div>
+      <p class="tag">02 &nbsp; / &nbsp; Manual</p>
+      <h2>At the desk</h2>
+      <label for="search">Search the operator manual</label>
+      <input type="search" id="search" placeholder="Try “audio” or “camera”">
+      <p role="status" id="count"></p>
+    </div>
+    <div id="topics">
+      <details open><summary>Install and choose a mode</summary>
+        <p>Open the StageTrellis installer from your trusted release folder. This Windows beta is unsigned. Verify its source with your release manager before running it. Read the agreement when the app opens.</p>
+        <p>In <strong>Guided setup</strong>, choose <strong>Virtual switcher</strong> to rehearse with local video devices. Choose <strong>ATEM and capture card</strong> to control a physical switcher. Press <strong>Use selected mode</strong> to apply the change.</p>
+      </details>
+      <details><summary>Connect an ATEM and check multiview</summary>
+        <p>Connect the switcher and computer to the same local network. Choose <strong>Find ATEM</strong> or enter the switcher's IPv4 address. Test the connection and verify the model before choosing <strong>Use this ATEM</strong>.</p>
+        <p>Connect the switcher's HDMI multiview output to a USB capture card. Allow video access, choose the card and select <strong>Test capture</strong>. Check the picture before saving. If the picture is blank, verify the HDMI output assignment and close other capture apps.</p>
+      </details>
+      <details><summary>Map the Multiview workspace</summary>
+        <p>Choose <strong>Multiview</strong> in the workspace menu to keep the transition keys under the picture. In <strong>Settings → Multiview</strong>, match the Program side to the HDMI feed and check the order of the numbered inputs. Choose four inputs above a status row or eight in two rows.</p>
+        <p>Start with tile clicks set to Preview. Check every source against the switcher. Use <strong>Monitor only</strong> if the positions do not match. New shortcut profiles use Space for Auto and Enter for Cut. Existing profiles keep their assignments.</p>
+      </details>
+      <details><summary>Add cameras and recall PTZ presets</summary>
+        <p>Open <strong>Settings → Cameras</strong>. Name each source, choose its video device and link its switcher input. In virtual mode, use <strong>Multiview</strong> to assign boxes. An IP address for motor control alone does not supply a video feed.</p>
+        <p>Choose the USB or VISCA driver appropriate for the camera. With the camera off air, use a low speed, check direction and release to stop. Under <strong>Camera control → Edit presets</strong>, store the framing and capture a preview. Verify each recall before using it in a cue.</p>
+      </details>
+      <details><summary>Sign in from a phone or tablet</summary>
+        <p>The desktop app runs locally. For a second device, ask the host operator to start the LAN launcher on the private network. Open the supplied HTTPS address and sign in with the assigned name and password. Use separate browser profiles for different roles. Close old tabs before handing over a shared tablet.</p>
+        <p>A guest sees <strong>READ ONLY</strong>, ATEM tally, master audio, key count, recording and streaming status. The host keeps its video feeds and virtual switcher local. A controller can change the show and check the signed-in account and recent actions in <strong>Settings → Health</strong>.</p>
+        <p>A camera operator can move network cameras and recall positions. Watch a separate video feed. Release the joystick or zoom button to stop. If the tablet loses contact, the host attempts to stop continuous movement after about a second. The camera must still be reachable from the host. Check the actual position before moving again.</p>
+      </details>
+      <details><summary>Match exposure, focus and white balance</summary>
+        <p>Under the service lighting, frame the same gray card in the center of each shot. Open <strong>Camera control → Color, exposure &amp; focus</strong>. Compare camera samples, set exposure first, then adjust white balance. Confirm sharp focus at the subject position.</p>
+        <p>Save a look and load it on a compatible camera. Review every value before applying it. USB devices report different capabilities and VISCA positions vary by model.</p>
+      </details>
+      <details><summary>Switch Program and Preview</summary>
+        <p>Program is the current output. Choose a source on the green Preview row and check the framing. <strong>Cut</strong> takes the source immediately. For a dissolve, choose <strong>Mix</strong>, check the duration and press <strong>Auto</strong>.</p>
+        <p>The Program row can change the output directly. Use <strong>Keys</strong> to check or print your bindings. Lock the panel when leaving the desk. Other controllers and physical switcher buttons can still change the show.</p>
+        <p>While a cue runs, choose <strong>Lock &amp; cancel cue</strong> in Settings to cancel the remaining steps. Closing Settings alone allows the cue to continue. Commands already sent can finish. Check Program, Preview, camera positions and sound before unlocking. The cue stays selected for review.</p>
+      </details>
+      <details><summary>Check audio, solo and saved mixes</summary>
+        <p>With a connected mixer, test each input and listen to the final output. Check both sides of the stereo meters. Lower the channel gain if the clip indicator lights. Monitor solo depends on hardware support.</p>
+        <p>Mute removes a channel from the mix. AFV means audio follows video. Save a mix for speech and another for music, then rehearse the change. Check both channel and master levels after recall.</p>
+      </details>
+      <details><summary>Prepare titles and still images</summary>
+        <p>Use <strong>Media &amp; titles</strong> to add a still or create a lower third. Review its position and transparency. For hardware, check that the destination media slot is unused before uploading. Verify the fill and key sources with the downstream key off air.</p>
+      </details>
+      <details><summary>Run scenes and service cues</summary>
+        <p>Save a repeatable setup in <strong>Scenes</strong>. Review linked camera presets, titles and audio. Open <strong>Rundown</strong>, name the cue, choose an input or scene and add it. Use <strong>Up</strong> and <strong>Down</strong> to put cues in service order.</p>
+        <p><strong>Select</strong> marks the next item. <strong>Next</strong> takes it to Program. Verify the output and recent cue history. Undo can restore previous switcher settings. It cannot retract a broadcast or reverse a network camera move.</p>
+      </details>
+      <details><summary>Back up a show and restore macros</summary>
+        <p>In <strong>Settings → Show files</strong>, export the show. The file includes the local still library. Enable <strong>Include ATEM macros</strong> while connected to copy occupied slots. Store the file privately.</p>
+        <p>Back up the destination first. Import during rehearsal and recheck local devices. To restore hardware macros, select the trusted file and use <strong>Restore ATEM macros</strong> on the same switcher model. Review occupied slots. If the operation stops midway, earlier slots may already have changed.</p>
+      </details>
+      <details><summary>Recover a lost connection</summary>
+        <p>Check power and network cables. If control is lost, use the physical switcher and verify the actual output. Wait for StageTrellis to reconnect, then check Program, keys, streaming and audio before sending another command.</p>
+        <p>Check <strong>Settings → Health</strong> for connection status and dropped frames. Download diagnostics or use <strong>Help &amp; feedback</strong> to save a message with the report. Review private information before sharing.</p>
+      </details>
+    </div>
+  </section>
+  <section id="check" class="split">
+    <div><p class="tag">03 &nbsp; / &nbsp; Rehearsal</p><h2>Before going live</h2><p id="progress" role="status">0 of 6 checked</p>
+      <div class="actions"><button id="print">Print checklist</button><button id="reset">Clear checks</button></div>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox">Confirm the intended output and switcher address.</label>
+      <label><input type="checkbox">Match each camera name and tally to its input.</label>
+      <label><input type="checkbox">Listen to speech and music at the final output.</label>
+      <label><input type="checkbox">Test titles, transitions and camera presets off air.</label>
+      <label><input type="checkbox">Rehearse the rundown and select the opening cue.</label>
+      <label><input type="checkbox">Save the show and verify recording space.</label>
+    </div>
+  </section>
+  <section id="release" class="split">
+    <div><p class="tag">04 &nbsp; / &nbsp; Release notes</p><h2>0.8.0 beta</h2></div>
+    <div><h3>Windows desktop</h3>
+      <p>Guided setup checks switcher and camera feeds. Workspaces include Operator, Multiview, Director, Camera shader and Simple. The virtual desk supports rehearsal without an ATEM.</p>
+      <p>The LAN launcher supports named accounts, camera controls and a read-only ATEM monitor. Health shows who issued each recorded action. Network camera controls now stop requesting movement when the tablet loses contact.</p>
+      <p>Scenes and rundown cues combine switcher state, titles, audio mixes and camera presets. Show backups can include stills and hardware macros. Classic and Fairlight meters display estimated RMS and peaks.</p>
+      <p><strong>Verification limits</strong> &nbsp; Physical hardware compatibility still needs rehearsal. The local installer is unsigned. Automatic updates are disabled in this build. macOS and Linux builds remain unverified.</p>
+    </div>
+  </section>
+</main>
+<footer><span>StageTrellis &nbsp; / &nbsp; Operator guide</span><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>

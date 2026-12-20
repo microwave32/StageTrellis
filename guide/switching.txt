@@ -1,0 +1,15 @@
+1. Program is live. Here it shows the Welcome slide.
+
+2. Choose Message on the Preview row. Program stays on Welcome.
+
+3. Check the green Preview window before switching.
+
+4. Press Cut to put Message on Program immediately.
+
+5. Select Worship for the next shot.
+
+6. Choose Mix for a dissolve.
+
+7. Press Auto. Watch the Program window change over one second.
+
+8. Confirm Worship is on air. Message is now in Preview.

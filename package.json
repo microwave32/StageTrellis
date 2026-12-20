@@ -1,0 +1,102 @@
+{
+  "name": "stagetrellis",
+  "version": "0.8.0",
+  "description": "StageTrellis: all-in-one control hub for church video services (ATEM switcher, multiview, cameras, PTZ). Runs locally and opens in your browser.",
+  "main": "desktop.js",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "start:lan": "node server/server.js --lan",
+    "start:desktop": "electron .",
+    "icons": "node make-icon.js",
+    "test:desktop": "electron test/desktop-smoke.js",
+    "verify:native": "node build/verify-native.js",
+    "verify:installer": "node build/verify-installer.js",
+    "guide:record": "electron build/tutorials.js",
+    "test:guide": "electron test/guide-smoke.js",
+    "dist:win": "electron-builder --win nsis",
+    "release:win": "node build/release-win.js",
+    "dist:mac": "electron-builder --mac dmg",
+    "dist:studio": "electron-builder --mac dmg --arm64",
+    "dist:linux": "electron-builder --linux AppImage",
+    "test": "node --test test/core.test.js test/server.test.js test/cameras.test.js test/ptz-controls.test.js test/virtual.test.js test/terms-gate.test.js test/atem-audio-levels.test.js test/updates.test.js test/desktop-permissions.test.js test/switch-undo.test.js test/native-packages.test.js test/launchers.test.js test/icons.test.js test/support.test.js"
+  },
+  "build": {
+    "appId": "org.stagetrellis.control",
+    "productName": "StageTrellis",
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop.js",
+      "server/**/*",
+      "public/**/*",
+      "guide/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/@julusian/freetype2/build/**/*"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "extendInfo": {
+        "NSCameraUsageDescription": "StageTrellis uses your selected cameras and capture cards to display live previews and the HDMI multiview.",
+        "NSLocalNetworkUsageDescription": "StageTrellis finds and controls ATEM switchers and cameras on your local network.",
+        "NSBonjourServices": ["_blackmagic._tcp"]
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.video"
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "AudioVideo"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "@noble/hashes": "1.8.2",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.18.0",
+    "electron-winstaller": "5.4.0"
+  },
+  "dependencies": {
+    "atem-connection": "^3.0.0",
+    "bonjour-service": "1.4.4",
+    "electron-updater": "6.8.11"
+  }
+}

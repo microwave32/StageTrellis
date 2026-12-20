@@ -1,0 +1,15 @@
+1. Open Rundown to plan the order of your service.
+
+2. Name the first cue Opening and choose input 1, Welcome.
+
+3. Add the item. The first cue is marked Next.
+
+4. Add a second cue for the sermon using input 3, Message.
+
+5. Check the order. Select changes which cue will run next.
+
+6. Next takes Opening to Program. Use it only when ready to switch.
+
+7. Check that Sermon is next and Opening appears in the history.
+
+8. Confirm Undo to restore the previous setup. Viewers still saw the first take.
