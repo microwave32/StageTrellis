@@ -2,7 +2,7 @@
 
 StageTrellis controls ATEM switchers, cameras, audio and show cues. You can rehearse with the virtual switcher before connecting any equipment.
 
-[Download the Windows and Apple Silicon betas](https://github.com/microwave32/StageTrellis/releases/tag/v0.8.0-beta) · [Hardware rehearsal checklist](HARDWARE-REHEARSAL.md)
+[Download the Windows and Apple Silicon betas](https://github.com/microwave32/StageTrellis/releases/tag/v0.8.1-beta) · [Hardware rehearsal checklist](HARDWARE-REHEARSAL.md)
 
 ![StageTrellis operator workspace with simulated sources](guide/desk.png)
 
@@ -16,13 +16,13 @@ If the control window crashes, choose **Reopen desk** to reconnect to the same l
 
 ## Windows desktop
 
-The local Windows x64 installer is `release/StageTrellis Setup 0.8.0.exe`. It includes the runtime and the offline guide. You do not need Node.js for this version. This beta is unsigned and automatic updates are disabled. Verify that you trust the build source before installing. The checksum file in the same folder helps detect damaged downloads.
+The local Windows x64 installer is `release/StageTrellis Setup 0.8.1.exe`. It includes the runtime and the offline guide. You do not need Node.js for this version. This beta is unsigned and automatic updates are disabled. Verify that you trust the build source before installing. The checksum file in the same folder helps detect damaged downloads.
 
 Open Guided setup and choose a switcher. Use the workspace selector above the sidebar to choose Multiview. For a live production, first run through [the hardware rehearsal](HARDWARE-REHEARSAL.md) off air.
 
 ## Mac Studio with Apple Silicon
 
-Extract `StageTrellis-0.8.0-Mac-Studio-arm64.zip` with Archive Utility on an M-series Mac running macOS 13 or later. Move the entire **StageTrellis Mac Studio** folder to a writable location. Open **Start StageTrellis.command** and leave Terminal open while using the app. The included ARM64 runtime supplies Node.js. Camera and local network prompts may identify the runtime as Electron. Use Quit to end the session.
+Extract `StageTrellis-0.8.1-Mac-Studio-arm64.zip` with Archive Utility on an M-series Mac running macOS 13 or later. Move the entire **StageTrellis Mac Studio** folder to a writable location. Open **Start StageTrellis.command** and leave Terminal open while using the app. The included ARM64 runtime supplies Node.js. Camera and local network prompts may identify the runtime as Electron. Use Quit to end the session.
 
 This portable beta includes an unsigned launcher and has not been run on macOS here. If macOS blocks it, keep the security settings in place. For a local test, quit the app and open **Diagnostics → Check StageTrellis.command**. The check uses temporary settings and leaves automatic switcher connection off. It checks startup, restart and recovery, then exercises the desktop controls with simulated devices. Allow a few minutes and look for “StageTrellis startup and simulated desk checks passed” in Terminal.
 
@@ -42,7 +42,7 @@ On a Mac: open Terminal, type `cd ` (with a space), drag the folder into the win
 
 ## Desktop builds
 
-For a fresh build on another computer, extract `StageTrellis-0.8.0-source.tar.gz` with a tool that preserves macOS executable permissions. Open the extracted directory and run `npm ci`, then `npm run verify:native`. Use a graphical desktop with Node.js, npm and OpenSSL available. This builds and exercises packages for the current operating system. Run it separately on Windows x64, macOS on each processor architecture, and Linux x64. Use a disposable test profile for installation and upgrade rehearsals.
+For a fresh build on another computer, extract `StageTrellis-0.8.1-source.tar.gz` with a tool that preserves macOS executable permissions. Open the extracted directory and run `npm ci`, then `npm run verify:native`. Use a graphical desktop with Node.js, npm and OpenSSL available. This builds and exercises packages for the current operating system. Run it separately on Windows x64, macOS on each processor architecture, and Linux x64. Use a disposable test profile for installation and upgrade rehearsals.
 
 To recreate the portable source bundle, run `python build/source-release.py` with Python 3.10 or newer. The script verifies each archived file and writes a separate SHA-256 checksum beside the archive. It excludes installed packages, release outputs and local show data.
 
@@ -160,10 +160,10 @@ StageTrellis does not relay the host’s HDMI capture, USB previews or virtual s
 
 1. Before launching, set `STAGETRELLIS_TLS_KEY` and `STAGETRELLIS_TLS_CERT` in the host process environment to the paths of the PEM private key and certificate. Use a certificate trusted by the other devices and open the matching hostname or IP address.
 2. Set `STAGETRELLIS_OPERATORS` to a list such as `alex=controller,sam=camera,jo=guest`. Each name must start with a lowercase letter and contain at most 32 lowercase letters, numbers or underscores. Names must be unique. The three role names are reserved.
-3. Provide separate passwords through the launcher environment. For the example, set `STAGETRELLIS_PASSWORD_ALEX`, `STAGETRELLIS_PASSWORD_SAM` and `STAGETRELLIS_PASSWORD_JO`. Do not put passwords in project files, URLs, show names or feedback.
+3. Provide separate passwords through the launcher environment. For the example, set `STAGETRELLIS_PASSWORD_ALEX`, `STAGETRELLIS_PASSWORD_SAM` and `STAGETRELLIS_PASSWORD_JO`. Each needs at least 12 characters. Do not put passwords in project files, URLs, show names or feedback.
 4. Run `npm run start:lan`. Open the HTTPS address on the second device and sign in using the lowercase name and its password. Check the role on that device before handing it over. Restart the launcher to apply account changes.
 
-Optional shared logins use `STAGETRELLIS_CONTROLLER_PASSWORD`, `STAGETRELLIS_CAMERA_PASSWORD` or `STAGETRELLIS_GUEST_PASSWORD` with the corresponding role name for the username. Configuring any login disables remote access links and requires HTTPS. The HTTPS test uses OpenSSL on PATH or the copy included with Git for Windows.
+Optional shared logins use `STAGETRELLIS_CONTROLLER_PASSWORD`, `STAGETRELLIS_CAMERA_PASSWORD` or `STAGETRELLIS_GUEST_PASSWORD` with the corresponding role name for the username and the same 12 character minimum. Configuring any login disables remote access links and requires HTTPS. The HTTPS test uses OpenSSL on PATH or the copy included with Git for Windows.
 
 ### Shared links
 
@@ -173,7 +173,7 @@ When no accounts are configured, the LAN launcher prints a private controller li
 
 
 - Treat people and processes on the host as trusted. The local control interface can change the show without a login.
-- Under **Settings > Health**, check **Signed in as** and refresh the recent control history. The latest 200 entries show successful actions with a time, role and account. Local desk and Shared link indicate how the operator connected. Only individual accounts distinguish two people in the same role. The local file (`audit.jsonl`) omits setting values and camera command arguments.
+- Under **Settings > Health**, check **Signed in as** and refresh the recent control history. The latest 200 entries show successful actions with a time, role and account. Repeated camera moves and fader changes by one person are listed once every 10 seconds. The activity log notes refused sign-ins. Local desk and Shared link indicate how the operator connected. Only individual accounts distinguish two people in the same role. The local file (`audit.jsonl`) omits setting values and camera command arguments.
 - Login passwords come from the launcher environment and are excluded from show files. USB camera access uses browser permissions. The supported VISCA drivers use an address and port and store no camera passwords. Keep show backups private because they can include device settings, names, media and preset images.
 - Support downloads filter credentials and device identifiers. Review camera names, notes, logs and free text before sharing.
 - Keep Node.js up to date and install only from the official registry. Run `npm audit` now and then.

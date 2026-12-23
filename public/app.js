@@ -136,6 +136,9 @@
       signal.throwIfAborted();
       if (take && take.ok === false) return take;
       await Hub.panelDelay(signal, Math.min(20000, Math.max(0, undo.duration)) + 100);
+      // The length is worked out from the display frame rate, so the switcher can still be busy.
+      const end = Date.now() + 23000;
+      while (Hub.currentSnap()?.me?.inTransition && Date.now() < end) await Hub.panelDelay(signal, 40);
       signal.throwIfAborted();
       // A physical control or another operator can also change the buses.
       const now = Hub.currentSnap()?.me;
@@ -612,16 +615,31 @@
         forEachPanel(p=>{ p.audioLevels?.(null); p.update(Hub.snapshot); });
       }
     }
-    hub.onServerStatus(up => {
+    function stopped(message) {
+      clearInterval(outageTimer);
+      banner.hidden = false;
+      banner.textContent = message || 'Live updates stopped. Check the host and reload StageTrellis.';
+    }
+    function serverStatus(up, closed) {
       const generation = ++recoveryGeneration;
       clearTimeout(retry);
-      if (!up) return unavailable();
+      if (!up) {
+        unavailable();
+        if (closed) {
+          stopped();
+          hub.streamFailure().then(message => {
+            if (generation === recoveryGeneration) stopped(message);
+          });
+        }
+        return;
+      }
       async function restore() {
         let b;
         try { b = await hub.bootstrap(); }
-        catch {
+        catch (error) {
           if (generation !== recoveryGeneration) return;
           unavailable();
+          if (error.accessDenied) return stopped(error.message);
           retry = setTimeout(restore,2000);
           return;
         }
@@ -645,7 +663,8 @@
         forEachPanel(p => p.settingsChanged(Hub.settings));
       }
       restore();
-    });
+    }
+    hub.onServerStatus(serverStatus);
 
     let wasConnected = !!(Hub.snapshot && Hub.snapshot.connected);
     hub.onAudioLevels((levels) => {

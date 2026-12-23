@@ -141,3 +141,79 @@ test('program and preview may be the same source, like a real ATEM', () => {
   assert.strictEqual(me.program, 2);
   assert.strictEqual(me.preview, 2);
 });
+
+// Two windows joined by a channel, each with its own clock.
+function pair(clocks) {
+  const channels = [];
+  return clocks.map((now) => () => {
+    const channel = { postMessage: (m) => channels.forEach((c) => c !== channel && c.onmessage && c.onmessage({ data: structuredClone(m) })) };
+    channels.push(channel);
+    const sw = createVirtualSwitcher({ now, channel });
+    sw.setInputs([1, 2, 3].map((id) => ({ id, shortName: 'C' + id, longName: '' })));
+    return sw;
+  });
+}
+const buses = (sw) => [sw.snapshot().me.program, sw.snapshot().me.preview];
+
+test('a window opened during a transition joins it partway and agrees afterwards', async () => {
+  let t = 5000;
+  const [main, popout] = pair([() => t, () => t - 5000]);
+  const a = main();
+  a.command('rate', { ms: 100 });
+  a.command('auto');
+  t += 40;
+  const b = popout();
+  assert.equal(b.transition().p, 0.4);
+  await new Promise((r) => setTimeout(r, 160));
+  assert.deepEqual(buses(a), [2, 1]);
+  assert.deepEqual(buses(b), [2, 1]);
+});
+
+test('a window whose timer runs late finishes the transition before the next command', () => {
+  let t = 0;
+  const sw = createVirtualSwitcher({ now: () => t });
+  sw.setInputs([1, 2, 3].map((id) => ({ id, shortName: 'C' + id, longName: '' })));
+  sw.command('auto');
+  t = 1000;
+  sw.command('cut');
+  assert.deepEqual(buses(sw), [1, 2]);
+  sw.destroy();
+});
+
+test('a window opened during Fade to Black joins it partway, in both directions and when reversed', async () => {
+  let t = 5000;
+  const [main, one, two, three] = pair([() => t, () => t - 5000, () => t - 3000, () => t + 900]);
+  const a = main();
+  a.command('rate', { ms: 100 });
+  a.command('ftb');
+  t += 40;
+  const b = one(); // fading to black
+  assert.equal(b.fadeToBlack(), 0.4);
+  a.command('ftb');
+  t += 50;
+  const c = two(); // reversed before it reached black
+  for (const sw of [a, b, c]) assert.ok(Math.abs(sw.fadeToBlack() - 0.2) < 1e-9, sw.fadeToBlack());
+  a.command('ftb');
+  t += 100;
+  a.command('ftb');
+  t += 30;
+  const d = three(); // back up from fully black
+  for (const sw of [a, b, c, d]) assert.ok(Math.abs(sw.fadeToBlack() - 0.7) < 1e-9, sw.fadeToBlack());
+  t += 70;
+  await new Promise((r) => setTimeout(r, 160));
+  for (const sw of [a, b, c, d]) {
+    assert.equal(sw.fadeToBlack(), 0);
+    assert.equal(sw.animating(), false);
+    assert.equal(sw.snapshot().me.ftbInTransition, false);
+  }
+});
+
+test('a practice window accepts an older peer that only shares the black endpoint', () => {
+  const channel = {postMessage(){}};
+  const sw = createVirtualSwitcher({channel});
+  channel.onmessage({data:{type:'state',state:{program:1,preview:2,ftbOn:true}}});
+  sw.setInputs([{id:1},{id:2}]);
+  assert.equal(sw.fadeToBlack(),1);
+  assert.equal(sw.snapshot().me.ftbFullyBlack,true);
+  sw.destroy();
+});

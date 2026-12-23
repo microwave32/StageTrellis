@@ -93,6 +93,10 @@
   function popOut(panel, bounds) {
     const existing = popups[panel];
     if (existing && !existing.closed) {
+      if (bounds) {
+        existing.moveTo(Math.round(bounds.left), Math.round(bounds.top));
+        existing.resizeTo(Math.round(bounds.width), Math.round(bounds.height));
+      }
       existing.focus();
       return { ok: true };
     }
@@ -106,6 +110,8 @@
     if (!win) {
       return { ok: false, error: 'The browser blocked the pop-up. Click the pop-up icon at the right end of the address bar and choose Always allow.' };
     }
+    // window.open sizes the viewport in browsers. Layouts store the outer frame.
+    if (bounds) win.resizeTo(Math.round(bounds.width), Math.round(bounds.height));
     popups[panel] = win;
     startWatching();
     fireWindows();

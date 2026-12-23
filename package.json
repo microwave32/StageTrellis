@@ -1,6 +1,6 @@
 {
   "name": "stagetrellis",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "StageTrellis: all-in-one control hub for church video services (ATEM switcher, multiview, cameras, PTZ). Runs locally and opens in your browser.",
   "main": "desktop.js",
   "private": true,
@@ -22,7 +22,7 @@
     "dist:mac": "electron-builder --mac dmg",
     "dist:studio": "electron-builder --mac dmg --arm64",
     "dist:linux": "electron-builder --linux AppImage",
-    "test": "node --test test/core.test.js test/server.test.js test/cameras.test.js test/ptz-controls.test.js test/virtual.test.js test/terms-gate.test.js test/atem-audio-levels.test.js test/updates.test.js test/desktop-permissions.test.js test/switch-undo.test.js test/native-packages.test.js test/launchers.test.js test/icons.test.js test/support.test.js"
+    "test": "node --test test/core.test.js test/server.test.js test/cameras.test.js test/ptz-controls.test.js test/virtual.test.js test/terms-gate.test.js test/atem-audio-levels.test.js test/updates.test.js test/desktop-permissions.test.js test/switch-undo.test.js test/native-packages.test.js test/launchers.test.js test/icons.test.js test/support.test.js test/settings-ui.test.js"
   },
   "build": {
     "appId": "org.stagetrellis.control",

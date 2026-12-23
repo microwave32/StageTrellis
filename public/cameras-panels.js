@@ -105,8 +105,12 @@
     const el = h('section', { class: 'panel', 'aria-label': 'Cameras' }, Hub.panelHead('Cameras', ctx, 'cameras'), grid);
     let tiles = [];
     let lastSnap = null;
+    // Rebuilding restarts every camera, so only do it for settings the tiles are built from.
+    const buildKey = () => JSON.stringify([Hub.settings.video.showLabels, Hub.cameraStreamOptions()]);
+    let builtKey = '';
 
     function build() {
+      builtKey = buildKey();
       tiles.forEach((t) => t.lease.release());
       tiles = [];
       const list = Hub.cams.list();
@@ -174,7 +178,7 @@
         paintTally();
       },
       settingsChanged() {
-        build();
+        if (buildKey() !== builtKey) build();
       },
       destroy() {
         offs.forEach((f) => f());

@@ -14,7 +14,31 @@
 
   for (const name of EVENTS) handlers[name] = new Set();
 
-  const stream = new EventSource('/events');
+  // Browsers allow six connections per server, and each event stream holds one open for good.
+  // Pop-outs live only as long as the window that opened them, so they listen on its stream.
+  // shortcut: tabs opened by hand still hold one each, move the stream to a SharedWorker if people need six or more.
+  const closing = new AbortController();
+  const shared = openerStream();
+  const stream = shared || new EventSource('/events');
+  if (shared) window.addEventListener('pagehide', () => closing.abort());
+  function openerStream() {
+    try {
+      const open = window.opener?.hub?.stream;
+      return open && open.readyState !== EventSource.CLOSED ? open : null;
+    } catch (e) {
+      return null; // opened from another website
+    }
+  }
+  const denied = status => status === 401 || status === 403;
+  const accessMessage = 'Access refused. Sign in again or open the current StageTrellis access link from the host.';
+  // EventSource hides HTTP status. Probe once per closed stream, including its pop-outs.
+  let stopped;
+  function streamFailure() {
+    if (shared) return window.opener.hub.streamFailure();
+    if (!stopped) stopped = fetch('/', { method:'HEAD', cache:'no-store', signal:AbortSignal.timeout(5000) })
+      .then(res => denied(res.status) ? accessMessage : '', () => '');
+    return stopped;
+  }
   let latestSnapshot = null;
   let streamGeneration = 0;
   async function bootstrap() {
@@ -39,15 +63,15 @@
         latestSnapshot = payload;
       }
       handlers[name].forEach((cb) => cb(payload));
-    });
+    }, { signal: closing.signal });
   }
-  stream.onopen = () => statusCallbacks.forEach((cb) => cb(true));
-  stream.onerror = () => {
+  stream.addEventListener('open', () => statusCallbacks.forEach((cb) => cb(true)), { signal: closing.signal });
+  stream.addEventListener('error', () => {
     // A restarted service begins its revision counter at zero.
     streamGeneration++;
     latestSnapshot = null;
-    statusCallbacks.forEach((cb) => cb(false));
-  };
+    statusCallbacks.forEach((cb) => cb(false, stream.readyState === EventSource.CLOSED));
+  }, { signal: closing.signal });
 
   async function rpc(method, ...args) {
     let res;
@@ -61,6 +85,7 @@
     } catch (e) {
       throw new Error('Lost connection to the StageTrellis program');
     }
+    if (denied(res.status) && method === 'bootstrap') throw Object.assign(new Error(accessMessage), { accessDenied:true });
     let body;
     try {
       body = await res.json();
@@ -103,8 +128,8 @@
     onFactoryReset: (cb) => subscribe('factory-reset', cb),
     // Stops listening to the server (used on the goodbye screen so no "lost connection" message appears).
     disconnect: () => {
-      stream.onerror = null;
-      stream.close();
+      closing.abort();
+      if (!shared) stream.close();
     },
     atem: (name, args, session) => safe('atem', name, args, session),
     connect: () => safe('connect'),
@@ -119,6 +144,8 @@
     restoreMacro: (item,target) => safe('restoreMacro',item,target),
     ptz: (cameraId, action, args) => safe('ptz', cameraId, action, args),
 
+    stream,
+    streamFailure,
     pageId,
     reportStats(rawStats) {
       const stats = { ...rawStats, src: pageId };
@@ -136,6 +163,11 @@
     atemUploadStill: (w, h, rgba, title, session) => safe('atemUploadStill', w, h, rgba, title, session),
     onStills: (cb) => subscribe('stills:changed', cb),
     onCameras: (cb) => subscribe('cameras:changed', cb),
-    onServerStatus: (cb) => (statusCallbacks.add(cb), () => statusCallbacks.delete(cb))
+    onServerStatus(cb) {
+      statusCallbacks.add(cb);
+      // A permanent refusal may have arrived before bootstrap finished.
+      if (stream.readyState === EventSource.CLOSED) cb(false, true);
+      return () => statusCallbacks.delete(cb);
+    }
   };
 })();

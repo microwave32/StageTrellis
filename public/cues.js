@@ -5,13 +5,7 @@
   const prefix = 'stageTrellis.';
   const scenesKey = prefix + 'scenes.v1', rundownKey = prefix + 'rundown.v1';
   const historyKey = prefix + 'sceneHistory.v1';
-  const read = (key, fallback = []) => {
-    try {
-      const value = JSON.parse(localStorage.getItem(key));
-      if (value && Array.isArray(value) === Array.isArray(fallback) && typeof value === 'object') return value;
-    } catch (_) {}
-    return fallback;
-  };
+  const read = (key, fallback = []) => Hub.readStored(key, fallback);
   const write = (key, value) => localStorage.setItem(key, JSON.stringify(value));
   const mixList = () => read(prefix + 'audioMixes.v1', {});
   const sceneList = () => read(scenesKey).map((scene, i) => ({ ...scene, id:scene.id || 'legacy-' + i }));
@@ -53,7 +47,7 @@
     if (s.me.inTransition) throw Error('A transition is already running.');
     const available = id => id===0 || s.inputs.some(x=>x.id===id) || (!s.virtual && id===Hub.STILL_ATEM);
     if (!available(state.program) || (state.preview != null && !available(state.preview))) throw Error('A cue input is unavailable.');
-    if (state.style != null && ![0,1,2,3].includes(state.style)) throw Error('Unsupported transition.');
+    if (state.style != null && ![0,1,2,3,4].includes(state.style)) throw Error('Unsupported transition.');
     if (state.rate != null && (!Number.isInteger(state.rate) || state.rate < 1 || state.rate > 250)) throw Error('Invalid transition duration.');
     if (scene.audioMix || mix) {
       if (s.virtual || !Hub.validAudioMix(mix,s)) throw Error('The saved mix or one of its channels is unavailable.');
@@ -126,8 +120,9 @@
       if (mix) {
         holdMix(35000);
       }
-      if (state.style != null) await send('style', { style:state.style });
-      if (state.rate != null) await send('rate', { frames:state.rate, style:state.style, ms:state.ms });
+      // The app cannot select Stinger (4), so a scene saved with it leaves the switcher's transition alone.
+      if (state.style != null && state.style !== 4) await send('style', { style:state.style });
+      if (state.rate != null && state.style !== 4) await send('rate', { frames:state.rate, style:state.style, ms:state.ms });
       if (state.program !== before.me.program) await send('take', { id:state.program });
       await waitFor(s => !s.me.inTransition && s.me.program === state.program, 23000, 'Program');
       if (state.preview != null) {
@@ -151,8 +146,10 @@
         }
       }
       signal.throwIfAborted();
-      outcome = 'Complete';
+      const note = state.style === 4 && snapshot().me?.style !== 4 ? '. Stinger was not selected. Choose it in ATEM Software Control.' : '';
+      outcome = 'Complete' + note;
       undo = restoring ? null : previous;
+      return note;
     } catch (error) {
       const failure = signal.aborted ? signal.reason : error;
       outcome = failure.message;
@@ -168,6 +165,8 @@
   }
   const button = (text, onclick, accent = false) => h('button', {type:'button', class:'btn small' + (accent ? ' accent' : ''), onclick}, text);
   const select = (label, options) => h('select', {'aria-label':label}, options.map(([value,text]) => h('option',{value},text)));
+  // A pane reopened during a cue takes over the completion callback.
+  let activeCue = null;
   function controls(status, refresh) {
     const history = h('ol',{class:'cue-history'});
     const back = button('Undo last cue', async () => {
@@ -178,17 +177,31 @@
         new Date(entry.time).toLocaleTimeString() + ' · ' + entry.name + ' · ' + entry.outcome)));
       back.disabled = !undo || running;
     }
-    async function trigger(scene, restoring = false) {
-      if (running) return false;
-      status.textContent = 'Preparing ' + scene.name + '…';
+    function update(message) {
+      status.textContent = message;
+      paint();
+      refresh();
+    }
+    async function trigger(scene, restoring = false, advance) {
+      if (activeCue) return;
+      activeCue = { message:'Preparing ' + scene.name + '…', update };
+      let message;
       try {
-        await run(scene, restoring);
-        status.textContent = 'Completed ' + scene.name;
-        return true;
+        const result = run(scene, restoring);
+        update(activeCue.message);
+        message = 'Completed ' + scene.name + await result;
+        advance?.();
       } catch (err) {
-        status.textContent = err.message;
-        return false;
-      } finally { paint(); refresh(); }
+        message = err.message;
+      } finally {
+        const latest = activeCue.update;
+        activeCue = null;
+        latest(message);
+      }
+    }
+    if (activeCue) {
+      activeCue.update = update;
+      status.textContent = activeCue.message;
     }
     paint();
     return { trigger, footer:h('div', {class:'cue-footer'}, status, back, h('h4',null,'Recent cues'), history) };
@@ -281,7 +294,8 @@
 
   Hub.renderRundown = () => {
     const scenes = sceneList(), items = read(rundownKey);
-    let current = Math.min(Math.max(0,parseInt(localStorage.getItem(rundownKey+'.cursor'),10)||0), Math.max(0,items.length-1));
+    const position = () => Math.min(Math.max(0,parseInt(localStorage.getItem(rundownKey+'.cursor'),10)||0), Math.max(0,items.length-1));
+    let current = position();
     const list = h('ol',{class:'rundown-list'}), status = h('p',{role:'status'});
     const name = h('input',{maxlength:48,placeholder:'Cue name','aria-label':'Rundown item name'});
     const source = select('Rundown input or scene',[
@@ -296,17 +310,18 @@
       items.push({name:label,input:scene ? scene.state.program : Number(source.value.slice(6)), sceneId:scene?.id});
       name.value=''; save();
     });
+    const cueName = h('strong',{id:'next-cue-name'});
+    const cueNumber = h('small',null);
     const next = button('Next — take to Program',async()=>{
       if (running || !items.length) return;
       const item = items[current];
       const scene = item.sceneId ? sceneList().find(s=>s.id===item.sceneId) : {name:item.name,state:{program:item.input}};
       if (!scene) { status.textContent='Scene missing. Replace this cue before continuing.'; return; }
       if (item.sceneId && !window.confirm('Run “'+scene.name+'” on Program?' + (scene.camera ? ' This moves a camera.' : ''))) return;
-      next.disabled = add.disabled = list.inert = true;
-      try {
-        if (await c.trigger(scene)) { current=(current+1)%items.length; save(); }
-      } finally { next.disabled = add.disabled = list.inert = false; }
+      await c.trigger(scene, false, () => write(rundownKey+'.cursor', (current+1)%items.length));
     },true);
+    next.setAttribute('aria-describedby','next-cue-name');
+    const nextRow = h('div',{class:'rundown-next'},h('div',null,cueNumber,cueName),next);
     function move(i,j) {
       if (j<0 || j>=items.length) return;
       const selected=items[current];
@@ -314,7 +329,11 @@
       current=items.indexOf(selected); save();
     }
     function paint() {
+      current = position();
+      cueNumber.textContent = items.length ? 'Cue ' + (current+1) + ' of ' + items.length : 'Rundown';
+      cueName.textContent = items[current]?.name || 'No cues yet';
       next.disabled = !items.length || running;
+      add.disabled = list.inert = running;
       list.replaceChildren(...items.map((item,i) => h('li',{class:i===current?'current':''},
         h('span',null,h('strong',null,(i===current?'Next · ':'')+item.name),h('small',null,item.sceneId ?
           'Scene · '+(scenes.find(s=>s.id===item.sceneId)?.name||'Unavailable') : 'Input '+item.input)),
@@ -326,6 +345,6 @@
           })))));
     }
     paint();
-    return [h('h3',null,'Service rundown'),h('div',{class:'row'},name,source,add),list,next,c.footer];
+    return [h('h3',null,'Service rundown'),nextRow,h('div',{class:'row rundown-add'},name,source,add),list,c.footer];
   };
 })();

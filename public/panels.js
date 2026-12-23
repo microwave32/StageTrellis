@@ -27,6 +27,15 @@
   }
   Hub.h = h;
 
+  /** Stored JSON, or the fallback when it is missing, damaged or the wrong kind (array or object). */
+  Hub.readStored = (key, fallback) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(key));
+      if (value && typeof value === 'object' && Array.isArray(value) === Array.isArray(fallback)) return value;
+    } catch (_) {}
+    return fallback;
+  };
+
   const ICON_POPOUT =
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
@@ -315,7 +324,7 @@
     const macroName = h('input', { type: 'text', maxlength: '64', placeholder: 'New macro name', 'aria-label': 'New macro name' });
     const macroDescription = h('input', { type: 'text', maxlength: '128', placeholder: 'Description (optional)', 'aria-label': 'Macro description' });
     const macroStatus = h('span', { class: 'hint', role: 'status' }, '');
-    const readHistory = () => { try { const x = JSON.parse(localStorage.getItem('stageTrellis.macroHistory.v1') || '[]'); return Array.isArray(x) ? x.slice(0, 50) : []; } catch (_) { return []; } };
+    const readHistory = () => Hub.readStored('stageTrellis.macroHistory.v1', []).slice(0, 50);
     const history = h('div', { class: 'macro-history' });
     function paintHistory() {
       const items = readHistory();
@@ -425,19 +434,16 @@
   }
 
   // ---------------------------------------------------------------- Multiview
+  // Presets only ever lower what was chosen. "maximum" leaves it alone.
+  Hub.limitVideo = (preset, width, height, fps) => {
+    const max = preset === 'balanced' ? [1920, 1080] : preset === 'efficient' ? [1280, 720] : null;
+    return max ? { width: Math.min(width, max[0]), height: Math.min(height, max[1]), fps: Math.min(fps, 30) }
+      : { width, height, fps };
+  };
+
   function captureConstraints(s) {
-    let [w, hgt] = s.multiview.resolution.split('x').map(Number);
-    let fps = Number(s.multiview.frameRate);
-    // Presets only ever lower what was chosen. "maximum" leaves it alone.
-    if (s.performance.preset === 'balanced') {
-      w = Math.min(w, 1920);
-      hgt = Math.min(hgt, 1080);
-      fps = Math.min(fps, 30);
-    } else if (s.performance.preset === 'efficient') {
-      w = Math.min(w, 1280);
-      hgt = Math.min(hgt, 720);
-      fps = Math.min(fps, 30);
-    }
+    const [chosenW, chosenH] = s.multiview.resolution.split('x').map(Number);
+    const { width: w, height: hgt, fps } = Hub.limitVideo(s.performance.preset, chosenW, chosenH, Number(s.multiview.frameRate));
     return {
       audio: false,
       video: {
@@ -761,7 +767,12 @@
       return { el: box, layer, name, hit, action:o.aria };
     }
 
+    // Rebuilding restarts every camera, which blanks Program, so only do it for settings the tiles are built from.
+    const buildKey = (s) => JSON.stringify([s.multiview.boxCount, s.multiview.programSide, s.switcher.tileClickAction, Hub.cameraStreamOptions()]);
+    let builtKey = '';
+
     function build() {
+      builtKey = buildKey(ctx.settings());
       stopLoop();
       allLayers().forEach((l) => l.lease && l.lease.release());
       boxes = [];
@@ -907,8 +918,9 @@
         snap = s;
         paint();
       },
-      settingsChanged() {
-        build();
+      settingsChanged(s) {
+        if (buildKey(s) !== builtKey) build();
+        else paint();
       },
       destroy() {
         off();
@@ -956,23 +968,17 @@
   const DB_MARKS = [-60, -40, -20, -10, 0, 6];
   const AUDIO_MIXES_KEY = 'stageTrellis.audioMixes.v1';
 
-  function readAudioMixes() {
-    try {
-      const value = JSON.parse(localStorage.getItem(AUDIO_MIXES_KEY) || '{}');
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    } catch (_) { return {}; }
-  }
-  function readAudioChannelPrefs() {
-    try {
-      const value = JSON.parse(localStorage.getItem('stageTrellis.audioChannels.v1') || '{}');
-      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    } catch (_) { return {}; }
-  }
+  const readAudioMixes = () => Hub.readStored(AUDIO_MIXES_KEY, {});
+  const readAudioChannelPrefs = () => Hub.readStored('stageTrellis.audioChannels.v1', {});
   function readAudioFollow() {
-    try {
-      const value = JSON.parse(localStorage.getItem('stageTrellis.audioFollow.v1') || '{}');
-      return { enabled: !!value.enabled, bus: value.bus === 'preview' ? 'preview' : 'program', inputs: value.inputs && typeof value.inputs === 'object' && !Array.isArray(value.inputs) ? value.inputs : {} };
-    } catch (_) { return { enabled: false, bus: 'program', inputs: {} }; }
+    const value = Hub.readStored('stageTrellis.audioFollow.v1', {});
+    return { enabled: !!value.enabled, bus: value.bus === 'preview' ? 'preview' : 'program', inputs: value.inputs && typeof value.inputs === 'object' && !Array.isArray(value.inputs) ? value.inputs : {} };
+  }
+
+  // Pressing a fader without moving it never fires change, so the release has to end the drag.
+  function onRelease(slider, done) {
+    slider.addEventListener('pointerup', done);
+    slider.addEventListener('pointercancel', done);
   }
 
   function dbText(db) {
@@ -1005,9 +1011,11 @@
     let masterDragging = false;
     let masterTimer = null;
     masterSlider.addEventListener('pointerdown', () => { masterDragging = true; });
+    onRelease(masterSlider, () => { masterDragging = false; });
     masterSlider.addEventListener('input', () => { masterValue.textContent = dbText(Number(masterSlider.value)); });
     masterSlider.addEventListener('change', async () => {
       clearTimeout(masterTimer); masterTimer = null;
+      masterDragging = true; // hold the new level until the ATEM answers
       const result = await ctx.send('audioMasterGain', { gain: Number(masterSlider.value) });
       if (!result || result.ok === false) mixStatus.textContent = result && result.error || 'Could not set the master level.';
       masterDragging = false;
@@ -1022,7 +1030,7 @@
     const mixStatus = h('span', { class: 'hint', role: 'status' }, '');
     let follow = readAudioFollow();
     let lastFollowSource = null;
-    let resyncFollow = false;
+    let resyncFollow = true; // opening the panel is not a source change, so keep the levels already set
     let followToken = 0;
     const cancelFollow = () => { followToken += 1; };
     window.addEventListener('stagetrellis:scene-mix', cancelFollow);
@@ -1032,7 +1040,7 @@
     followBus.value = follow.bus;
     const followSource = h('select', { 'aria-label': 'Video input for audio follow' }, h('option', { value: '' }, 'Choose input'));
     const followMix = h('select', { 'aria-label': 'Audio profile for video input' }, h('option', { value: '' }, 'Choose audio mix'));
-    const followStatus = h('span', { class: 'hint', role: 'status' }, 'Audio follow is off.');
+    const followStatus = h('span', { class: 'hint', role: 'status' }, follow.enabled ? 'Audio follow enabled for ' + follow.bus + '.' : 'Audio follow is off.');
     const saveFollow = h('button', { class: 'btn small', type: 'button', onclick: () => {
       if (!followSource.value || !followMix.value) { followStatus.textContent = 'Choose an input and a saved mix.'; return; }
       follow.inputs[String(Number(followSource.value))] = followMix.value;
@@ -1150,6 +1158,7 @@
         let sendTimer = null;
         const push = () => ctx.send('audioGain', { id: c.id, gain: Number(slider.value) });
         slider.addEventListener('pointerdown', () => (dragging = true));
+        onRelease(slider, () => (dragging = false));
         slider.addEventListener('input', () => {
           label.textContent = dbText(Number(slider.value));
           if (!sendTimer) {

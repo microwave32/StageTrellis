@@ -2,11 +2,17 @@
 
 // The LAN launcher supplies credentials. None belong to the show or the cameras.
 const roles=['controller','camera','guest'];
+function checkLength(key,password) {
+  if (password.length<12) throw Error(key+' must have at least 12 characters.');
+}
 function lanAccounts(opts,env) {
   const users=new Map();
   for (const role of roles) {
-    const password=opts[role+'Password'] || env['STAGETRELLIS_'+role.toUpperCase()+'_PASSWORD'];
-    if (password) users.set(role,{role,password});
+    const key='STAGETRELLIS_'+role.toUpperCase()+'_PASSWORD';
+    const password=opts[role+'Password'] || env[key];
+    if (!password) continue;
+    checkLength(key,password);
+    users.set(role,{role,password});
   }
   if (env.STAGETRELLIS_OPERATORS===undefined) return users;
   for (const part of env.STAGETRELLIS_OPERATORS.split(',')) {
@@ -17,6 +23,7 @@ function lanAccounts(opts,env) {
     const key='STAGETRELLIS_PASSWORD_'+name.toUpperCase();
     const password=env[key];
     if (!password?.trim()) throw Error('Configure '+key+' before starting LAN access.');
+    checkLength(key,password);
     users.set(name,{role,password});
   }
   return users;

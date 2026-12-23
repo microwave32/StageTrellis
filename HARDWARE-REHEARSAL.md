@@ -1,4 +1,4 @@
-# StageTrellis 0.8.0 hardware rehearsal
+# StageTrellis 0.8.1 hardware rehearsal
 
 Record the installer SHA-256, computer and OS, ATEM model and firmware, video format, capture device, camera models, and the date. Use a rehearsal output isolated from the public stream. Back up the switcher and export the show first. Keep physical controls available throughout.
 

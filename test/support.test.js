@@ -70,3 +70,66 @@ test('feedback download removes inline links and keys even when copied into a me
   assert.doesNotMatch(text,/private|host\.example/);
   assert.match(JSON.parse(text).feedback,/unavailable/);
 });
+
+test('pop-outs listen on the main window\'s event stream and let go of it when they close',()=>{
+  class Stream extends EventTarget {
+    static CLOSED=2;
+    static opened=0;
+    constructor() { super(); Stream.opened++; this.readyState=1; }
+    close() { this.readyState=2; }
+  }
+  const load=opener=>{
+    const window=Object.assign(new EventTarget(),{opener});
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/hub-client.js'),'utf8'),
+      {window,EventSource:Stream,AbortController,BroadcastChannel:undefined});
+    return window;
+  };
+  const main=load(null), popout=load(main);
+  assert.equal(Stream.opened,1);
+  const seen=[];
+  main.hub.onSettings(()=>seen.push('main'));
+  popout.hub.onSettings(()=>seen.push('popout'));
+  const change=()=>main.hub.stream.dispatchEvent(new MessageEvent('settings:changed',{data:'{}'}));
+  change();
+  popout.dispatchEvent(new Event('pagehide'));
+  change();
+  assert.deepEqual(seen,['main','popout','main']);
+  popout.hub.disconnect();
+  assert.equal(main.hub.stream.readyState,1);
+  main.hub.disconnect();
+  load(main);
+  assert.equal(Stream.opened,2);
+});
+
+test('saved outer bounds survive repeated layout restores with window decorations', () => {
+  const window = new EventTarget();
+  const data = new Map();
+  const localStorage = {getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};
+  let child;
+  window.open = (url,name,features) => {
+    const size = key => Number(features.match(new RegExp(key+'=(\\d+)'))[1]);
+    return child = {
+      outerWidth:size('width')+16, outerHeight:size('height')+44, screenX:12, screenY:34,
+      resizeTo(w,h){ this.outerWidth=w; this.outerHeight=h; },
+      moveTo(x,y){ this.screenX=x; this.screenY=y; },
+      close(){ this.closed=true; }, focus(){}
+    };
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/windows.js'),'utf8'),
+    {window,localStorage,setInterval:()=>1});
+  const desk=window.Hub.windows;
+  desk.popOut('audio');
+  desk.saveLayout('Sound');
+  const saved = data.get('stageTrellis.layouts');
+  for (let i=0;i<3;i++) {
+    desk.close('audio');
+    desk.loadLayout('Sound');
+    desk.saveLayout('Sound');
+    assert.equal(data.get('stageTrellis.layouts'),saved);
+    child.resizeTo(800,600);
+    child.moveTo(0,0);
+    desk.loadLayout('Sound');
+    desk.saveLayout('Sound');
+    assert.equal(data.get('stageTrellis.layouts'),saved);
+  }
+});

@@ -186,7 +186,7 @@
     return [
       h('div', { class: 'pane-head' }, h('h3', null, 'Saved layouts')),
       h('div', { class: 'hint' }, 'A layout remembers which panels are popped out, and where their windows sit. Loading one opens those windows (your browser may ask you to allow pop-ups). Layouts are saved in this browser on this computer, and resetting settings never deletes them.'),
-      h('div', { class: 'field' }, h('label', { for: 'layout-name' }, 'Layout name'), h('div', { class: 'row' }, nameInput, save)),
+      h('div', { class: 'field', 'data-keep': 'layout-name' }, h('label', { for: 'layout-name' }, 'Layout name'), h('div', { class: 'row' }, nameInput, save)),
       names.length ? list : h('p', { class: 'hint' }, 'No saved layouts yet. Pop out a panel to another monitor, then save the arrangement here.')
     ];
   }
@@ -374,8 +374,10 @@
 
 
 
+  let paneVirtual;
   function renderPane() {
     if (!overlay) return;
+    paneVirtual = Hub.isVirtual();
     Hub.refreshHealth=null;
     setup?.close();
     setup=null;
@@ -426,7 +428,29 @@
   }
 
   Hub.refreshSettingsUI = function () {
-    if (overlay && !['help','showfiles','setup','health'].includes(currentTab)) renderPane();
+    if (!overlay || ['help','showfiles','setup','health'].includes(currentTab)) return;
+    // These repaint themselves; only a switcher mode change alters what they show.
+    if (['scenes','rundown'].includes(currentTab) && paneVirtual === Hub.isVirtual()) return;
+    const controls = () => [...paneEl.querySelectorAll('input,select,textarea,button,summary')];
+    const focused = document.activeElement;
+    const before = controls();
+    const at = before.indexOf(focused);
+    const caret = [focused?.selectionStart, focused?.selectionEnd];
+    // Saving a half-typed field redraws the pane anyway.
+    if (typeof caret[0] === 'number' && at >= 0 && focused.value !== focused.defaultValue && !focused.closest('[data-keep]')) return;
+    // Blocks holding unsaved typing are moved into the new pane whole, listeners included.
+    const kept = [...paneEl.querySelectorAll('[data-keep]')];
+    renderPane();
+    for (const node of kept) paneEl.querySelector('[data-keep="' + node.getAttribute('data-keep') + '"]')?.replaceWith(node);
+    if (at < 0) return;
+    const after = controls();
+    // When a list grew or shrank, this position can belong to another item's button.
+    const next = focused.isConnected ? focused : after.length === before.length ? after[at] : null;
+    if (next && next.tagName === focused.tagName && next.id === focused.id &&
+        next.getAttribute('aria-label') === focused.getAttribute('aria-label')) {
+      next.focus();
+      if (typeof caret[0] === 'number') next.setSelectionRange(...caret);
+    }
   };
 
   Hub.closeSettings = function () {
@@ -448,39 +472,15 @@
     deviceRequest = null;
 
     navEl = h('nav', { class: 'nav', 'aria-label': 'Settings sections' });
-    const setupBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'setup'), renderPane()) }, 'Guided setup');
-    setupBtn.dataset.tab = 'setup'; navEl.append(setupBtn);
-    for (const c of Hub.schema) {
-      const b = h('button', { type: 'button', onclick: () => ((currentTab = c.id), renderPane()) }, c.label);
-      b.dataset.tab = c.id;
-      navEl.append(b);
-      if (c.id === 'multiview') {
-        const cb = h('button', { type: 'button', onclick: () => ((currentTab = 'cameras'), renderPane()) }, 'Cameras');
-        cb.dataset.tab = 'cameras';
-        navEl.append(cb);
-        const sb = h('button', { type: 'button', onclick: () => ((currentTab = 'stills'), renderPane()) }, 'Stills');
-        sb.dataset.tab = 'stills';
-        navEl.append(sb);
-      }
+    const tabs = [['setup', 'Guided setup'],
+      ...Hub.schema.flatMap((c) => c.id === 'multiview' ? [[c.id, c.label], ['cameras', 'Cameras'], ['stills', 'Stills']] : [[c.id, c.label]]),
+      ['layouts', 'Layouts'], ['showfiles', 'Show files'], ['rundown', 'Rundown'], ['scenes', 'Scenes'],
+      ['health', 'Health'], ['system', 'System'], ['help', 'Help & feedback']];
+    for (const [id, label] of tabs) {
+      navEl.append(h('button', { type: 'button', 'data-tab': id, onclick: () => ((currentTab = id), renderPane()) }, label));
     }
-    const layoutsBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'layouts'), renderPane()) }, 'Layouts');
-    layoutsBtn.dataset.tab = 'layouts';
-    navEl.append(layoutsBtn);
-    const showBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'showfiles'), renderPane()) }, 'Show files');
-    showBtn.dataset.tab = 'showfiles'; navEl.append(showBtn);
-    const rundownBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'rundown'), renderPane()) }, 'Rundown');
-    rundownBtn.dataset.tab = 'rundown'; navEl.append(rundownBtn);
-    const scenesBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'scenes'), renderPane()) }, 'Scenes');
-    scenesBtn.dataset.tab = 'scenes'; navEl.append(scenesBtn);
-    const healthBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'health'), renderPane()) }, 'Health');
-    healthBtn.dataset.tab = 'health';
-    navEl.append(healthBtn);
-    const systemBtn = h('button', { type: 'button', onclick: () => ((currentTab = 'system'), renderPane()) }, 'System');
-    systemBtn.dataset.tab = 'system';
-    navEl.append(systemBtn);
-    navEl.append(h('button', { type:'button', 'data-tab':'help', onclick: () => { currentTab='help'; renderPane(); } }, 'Help & feedback'));
 
-    paneEl = h('div', { class: 'pane' });
+    paneEl = h('div', { class: 'pane', onchange: (e) => { e.target.defaultValue = e.target.value; } }); // marks typed text as saved
     const close = h('button', { class: 'btn small', type: 'button', onclick: Hub.closeSettings }, 'Close');
     const modal = h(
       'div',

@@ -351,6 +351,15 @@ test('atem: commands call the library with clamped values', async () => {
   await assert.rejects(() => m.command('bogus'));
 });
 
+test('atem: a duration change under Stinger is refused and leaves the DVE rate alone', async () => {
+  const m = await connected();
+  m.atem.setDVETransitionSettings = async (...args) => m.atem.calls.push(['setDVETransitionSettings', ...args]);
+  await assert.rejects(m.command('rate', { frames: 50, style: 4 }), /Stinger/);
+  assert.deepEqual(m.atem.calls, []);
+  await m.command('rate', { frames: 50, style: 3 });
+  assert.deepEqual(m.atem.calls, [['setDVETransitionSettings', { rate: 50 }, 0]]);
+});
+
 test('atem: take waits for delayed Preview feedback and times out without Auto when unconfirmed', async t => {
   const m=await connected();
   t.after(()=>m.disconnect());
@@ -487,4 +496,188 @@ test('atem: take puts the source on Preview then runs Auto, and skips the source
   await m.command('take', { id: other });
   const names = m.atem.calls.map((c) => c[0]);
   assert.ok(names.indexOf('changePreviewInput') < names.indexOf('autoTransition'));
+});
+
+test('atem: a classic fader at minus infinity reaches the panel as its lowest level', async () => {
+  const m = await connected();
+  m.atem.state.audio.channels[1].gain = -Infinity;
+  m.atem.state.audio.master.gain = -Infinity;
+  const s = JSON.parse(JSON.stringify(m.snapshot()));
+  assert.equal(s.audio[0].gain, -60);
+  assert.equal(s.audioMasterGain, -60);
+});
+
+test('atem: Fade to Black is cleared once and never re-sent while the picture is coming back', async () => {
+  const m = await connected();
+  const a = m.atem;
+  const report = (isFullyBlack, inTransition) => {
+    a.state.video.mixEffects[0].fadeToBlack = { isFullyBlack, inTransition };
+    a.handlers.stateChanged();
+  };
+  const sent = async (name) => {
+    a.calls.length = 0;
+    await m.command(name);
+    return a.calls.filter(([call]) => call === 'fadeToBlack').length;
+  };
+  report(true, false);
+  assert.equal(await sent('cut'), 1);
+  report(false, true); // our own fade back to the picture
+  assert.equal(await sent('cut'), 0);
+  assert.equal(await sent('auto'), 0);
+  report(false, false);
+  report(false, true); // someone fades to black on the switcher itself
+  assert.equal(await sent('cut'), 1);
+  assert.equal(await sent('cut'), 0);
+  report(false, false);
+  report(true, false);
+  report(false, true); // and someone brings the picture back
+  assert.equal(await sent('cut'), 0);
+  assert.equal(await sent('ftb'), 1); // reversed from the panel, so it is heading to black again
+  assert.equal(await sent('cut'), 1);
+});
+
+async function fullyBlack() {
+  const m = await connected();
+  const a = m.atem;
+  const report = (isFullyBlack, inTransition) => {
+    a.state.video.mixEffects[0].fadeToBlack = { isFullyBlack, inTransition };
+    a.handlers.stateChanged();
+  };
+  report(true, false);
+  a.calls.length = 0;
+  return { m, a, report, names: () => a.calls.map(([name]) => name) };
+}
+
+test('atem: commands sent before the ATEM reports the fade clear Fade to Black only once', async () => {
+  for (const second of ['cut', 'auto']) {
+    const { m, names } = await fullyBlack();
+    await m.command('cut'); // its own bus update still says fully black
+    await m.command(second);
+    assert.equal(names().filter((name) => name === 'fadeToBlack').length, 1, second);
+  }
+});
+
+test('atem: a refused Fade to Black command is tried again and never cuts into black', async () => {
+  const { m, a, names } = await fullyBlack();
+  const send = a.fadeToBlack;
+  let refuse;
+  a.fadeToBlack = () => new Promise((_, reject) => { refuse = reject; });
+  const both = Promise.allSettled([m.command('cut'), m.command('cut')]); // the second waits for the first one's fade
+  refuse(Error('refused'));
+  assert.deepEqual((await both).map((r) => r.status), ['rejected', 'rejected']);
+  assert.deepEqual(names(), []);
+  a.fadeToBlack = send;
+  await m.command('cut');
+  assert.deepEqual(names(), ['fadeToBlack', 'cut']);
+});
+
+test('atem: a slow acknowledgement holds the fade, and one the ATEM ignores is sent again', async (t) => {
+  const { m, a, names } = await fullyBlack();
+  const send = a.fadeToBlack;
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  let acknowledge;
+  a.fadeToBlack = (...args) => { send(...args); return new Promise((resolve) => { acknowledge = resolve; }); };
+  const first = m.command('cut');
+  now = 5000;
+  const second = m.command('cut');
+  acknowledge();
+  await Promise.all([first, second]);
+  assert.deepEqual(names(), ['fadeToBlack', 'cut', 'cut']);
+  a.fadeToBlack = send;
+  now += 1001; // still fully black a second after the ATEM accepted it
+  await m.command('cut');
+  assert.equal(names().filter((name) => name === 'fadeToBlack').length, 2);
+});
+
+test('atem: a cut straight after pressing Fade to Black brings the picture back', async () => {
+  const { m, report, names } = await fullyBlack();
+  report(false, false);
+  await m.command('ftb');
+  await m.command('cut');
+  assert.deepEqual(names(), ['fadeToBlack', 'fadeToBlack', 'cut']);
+});
+
+test('atem: a new connection forgets a fade sent on the old one', async () => {
+  const { m, a, names } = await fullyBlack();
+  await m.command('cut');
+  a.handlers.disconnected();
+  a.handlers.connected();
+  a.calls.length = 0;
+  await m.command('cut');
+  assert.deepEqual(names(), ['fadeToBlack', 'cut']);
+});
+
+test('atem: Take waits for a pending manual fade and stops on refusal', async () => {
+  const { m, a, report, names } = await fullyBlack();
+  report(false, false);
+  let refuse;
+  a.fadeToBlack = async () => {
+    a.calls.push(['fadeToBlack']);
+    if (!refuse) await new Promise((_, reject) => { refuse = reject; });
+  };
+  const results = Promise.allSettled([m.command('ftb'), m.command('take', { id:3 })]);
+  refuse(Error('refused'));
+  assert.deepEqual((await results).map(r => r.status), ['rejected', 'rejected']);
+  assert.deepEqual(names(), ['fadeToBlack']);
+});
+
+test('atem: a refused reversal during a fade does not suppress a retry', async () => {
+  const { m, a, report, names } = await fullyBlack();
+  report(false, false);
+  report(false, true);
+  const send = a.fadeToBlack;
+  a.fadeToBlack = async () => { await Promise.resolve(); report(false, true); throw Error('refused'); };
+  await assert.rejects(m.command('auto'), /refused/);
+  a.fadeToBlack = send;
+  await m.command('cut');
+  assert.deepEqual(names(), ['fadeToBlack', 'cut']);
+});
+
+test('atem: Take after two manual toggles tolerates late reports of the return fade', async () => {
+  const { m, a, report, names } = await fullyBlack();
+  report(false, false);
+  await m.command('ftb');
+  await m.command('ftb');
+  const preview = a.changePreviewInput;
+  a.changePreviewInput = async (...args) => { await preview(...args); report(false, true); };
+  await m.command('take', {id:3});
+  assert.deepEqual(names(), ['fadeToBlack','fadeToBlack','changePreviewInput','autoTransition']);
+});
+
+test('atem: Take must stop if black is reached again after the picture returned', async () => {
+  const { m, a, report, names } = await fullyBlack();
+  const preview = a.changePreviewInput;
+  a.changePreviewInput = async (...args) => { await preview(...args); report(false, false); report(true, false); };
+  await assert.rejects(m.command('take', {id:3}), /Fade to Black changed/);
+  assert.ok(!names().includes('autoTransition'));
+});
+
+test('atem: a failed rapid reversal preserves the accepted fade for the next Cut', async () => {
+  const {m,a,report,names} = await fullyBlack();
+  report(false,false);
+  await m.command('ftb');
+  const send=a.fadeToBlack;
+  a.fadeToBlack=async()=>{ throw Error('refused'); };
+  await assert.rejects(m.command('take',{id:3}), /refused/);
+  a.fadeToBlack=send;
+  await m.command('cut');
+  assert.deepEqual(names(),['fadeToBlack','fadeToBlack','cut']);
+});
+
+test('atem: waiting for a manual fade cannot replay a cancelled Take or cross a session', async () => {
+  for (const reconnect of [false,true]) {
+    const {m,a,report,names}=await fullyBlack();
+    report(false,false);
+    let accept;
+    a.fadeToBlack=()=>new Promise(resolve=>{ accept=resolve; });
+    const fade=m.command('ftb');
+    const take=m.command('take',{id:3});
+    if (reconnect) { a.handlers.disconnected(); a.handlers.connected(); }
+    else await assert.rejects(m.command('ftb'),/pending/);
+    accept();
+    await Promise.allSettled([fade]);
+    await assert.rejects(take,reconnect ? /connection changed/ : /cancelled/);
+    assert.ok(!names().includes('autoTransition'));
+  }
 });

@@ -23,6 +23,15 @@
     ['Lost connection', 'Check the power, network cable and switcher address. Watch Health while the app retries. A lost ATEM connection cancels pending cue steps and clears Undo. Commands already sent may finish. Verify Program, Preview, keys and audio on the switcher before running the cue again.', 'health']
   ];
   const notes = {
+    '0.8.1': [
+      'LAN passwords need at least 12 characters. LAN mode does not start with a shorter one. Refused sign-ins appear in the activity log.',
+      'Fade to Black clears once, even when Cut or Auto is pressed twice.',
+      'Scenes saved with Stinger selected can be recalled. Choose Stinger itself in ATEM Software Control.',
+      'New cameras never take over the presets of a removed camera. If you removed and added a camera again, save its presets again.',
+      'Camera settings keep changes made on another device, and settings pages keep your place and your typing.',
+      'Send to ATEM asks before replacing the picture on Media Player 1.',
+      'Pop-out windows share one connection, so opening many no longer freezes the controls.'
+    ],
     '0.8.0': [
       'Choose Multiview for a large HDMI picture with the transition controls below it. Map four or eight inputs and check Preview before the show.',
       'Use named LAN accounts and a read-only ATEM monitor for a second operator.',

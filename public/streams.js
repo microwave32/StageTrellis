@@ -71,18 +71,8 @@
   /** Camera preview settings, lowered by the Performance preset the same way the multiview is. */
   Hub.cameraStreamOptions = function () {
     const s = Hub.settings;
-    let [width, height] = s.video.previewResolution.split('x').map(Number);
-    let fps = Number(s.video.previewFrameRate);
-    if (s.performance.preset === 'balanced') {
-      width = Math.min(width, 1920);
-      height = Math.min(height, 1080);
-      fps = Math.min(fps, 30);
-    } else if (s.performance.preset === 'efficient') {
-      width = Math.min(width, 1280);
-      height = Math.min(height, 720);
-      fps = Math.min(fps, 30);
-    }
-    return { width, height, fps, ptz: true };
+    const [width, height] = s.video.previewResolution.split('x').map(Number);
+    return { ...Hub.limitVideo(s.performance.preset, width, height, Number(s.video.previewFrameRate)), ptz: true };
   };
 
     /** Closes every open camera at once (used when the program stops). */

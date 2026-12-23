@@ -132,8 +132,22 @@ test('lock and switcher session changes interrupt Undo even after immediate reco
   }
 });
 
-test('Undo does not overwrite external bus changes or an active transition',async()=>{
-  for (const change of [{program:4},{preview:4},{inTransition:true}]) {
+test('Undo waits for a transition that runs longer than expected',async()=>{
+  const {Hub,calls,state,restoring,finish}=await desk();
+  const {result}=await restoring();
+  const me=Hub.snapshot.me;
+  state({...Hub.snapshot,me:{...me,inTransition:true}});
+  finish();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls,[['program',3],['take',1]]);
+  state({...Hub.snapshot,me:{...me,inTransition:false}});
+  finish();
+  assert.ok((await result).ok);
+  assert.deepEqual(calls.at(-1),['preview',2]);
+});
+
+test('Undo does not overwrite external bus changes',async()=>{
+  for (const change of [{program:4},{preview:4}]) {
     const {Hub,calls,state,restoring,finish}=await desk();
     const {result}=await restoring();
     state({...Hub.snapshot,me:{...Hub.snapshot.me,...change}});

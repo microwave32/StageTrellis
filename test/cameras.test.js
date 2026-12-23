@@ -101,7 +101,7 @@ test('shared previews recover once after unplug and stop retrying when closed', 
       tracks.push(track);
       return { getVideoTracks: () => [track], getTracks: () => [track] };
     } } } };
-  for (const file of ['streams','cameras-panels']) require('vm').runInNewContext(fs.readFileSync(path.join(__dirname,'../public/' + file + '.js'),'utf8'),context);
+  for (const file of ['panels','streams','cameras-panels']) require('vm').runInNewContext(fs.readFileSync(path.join(__dirname,'../public/' + file + '.js'),'utf8'),context);
   const videos = [0,1].map(() => ({ play: async () => {} }));
   const handles = videos.map(video => Hub.attachCamera(video,{id:'cam',deviceId:'a',ptz:{type:'uvc'}},()=>{}));
   await new Promise(setImmediate);

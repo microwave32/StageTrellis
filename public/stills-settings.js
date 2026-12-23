@@ -33,6 +33,8 @@
   async function sendToAtem(still, status) {
     const session = Hub.snapshot?.sessionId;
     const signal = Hub.switchSignal();
+    // Asked every time: the browser cannot see every on-air use of Media Player 1, such as a key fill.
+    if (!window.confirm('Send this picture to the ATEM? It replaces the picture on Media Player 1. If Media Player 1 is live (on Program, or used by a key), the picture changes on air at once.')) return;
     const res = (Hub.snapshot && Hub.snapshot.stillResolution) || { width: 1920, height: 1080 };
     const W = res.width;
     const H = res.height;
@@ -147,7 +149,7 @@
     } }, virtual ? 'Show title' : 'Prepare DSK 1');
     for (const input of [name,line,color]) input.addEventListener('input',preview);
     preview();
-    return h('details', { class:'title-editor' }, h('summary', null, 'Lower-third editor'),
+    return h('details', { class:'title-editor', 'data-keep':virtual ? 'title-virtual' : 'title-atem' }, h('summary', null, 'Lower-third editor'),
       h('div', { class:'row' }, name, line, color), canvas, h('div', { class:'row' }, save, prepare, remove), message);
   }
 

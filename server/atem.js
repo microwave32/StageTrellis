@@ -58,6 +58,8 @@ class AtemManager extends EventEmitter {
     atem.on('connected', () => {
       if (!this.wantConnected || atem !== this.atem) return;
       this.sessionId = randomUUID();
+      this._ftbWasBlack = this._ftbToBlack = this._ftbSent = undefined;
+      this._trackFtb(atem);
       this.connected = true;
       this.lastError = '';
       this._log('info', 'Connected to ATEM at ' + this.ip);
@@ -103,7 +105,11 @@ class AtemManager extends EventEmitter {
         this._classicExpiry.unref();
       }
     });
-    atem.on('stateChanged', () => { if (atem === this.atem) this._scheduleState(); });
+    atem.on('stateChanged', () => {
+      if (atem !== this.atem) return;
+      this._trackFtb(atem);
+      this._scheduleState();
+    });
     return atem;
   }
 
@@ -327,7 +333,7 @@ class AtemManager extends EventEmitter {
       const player = st.macro && st.macro.macroPlayer;
       if (recorder) base.macroRecorder = { isRecording: !!recorder.isRecording, macroIndex: Number.isInteger(recorder.macroIndex) ? recorder.macroIndex : -1 };
       if (player) base.macroPlayer = { isRunning: !!player.isRunning, isWaiting: !!player.isWaiting, macroIndex: Number.isInteger(player.macroIndex) ? player.macroIndex : -1 };
-      // Classic audio mixer
+      // Classic audio mixer. A fader at the bottom is -Infinity, which JSON cannot carry, so report the lowest level the panel has.
       const channels = st.audio && st.audio.channels;
       if (st.audio?.monitor && st.audio.hasMonitor !== false) {
         const monitor = st.audio.monitor;
@@ -336,7 +342,7 @@ class AtemManager extends EventEmitter {
       if (st.fairlight) {
         Object.assign(base, fairlight.snapshot(st.fairlight, inputsObj));
       } else if (channels && typeof channels === 'object') {
-        if (st.audio.master && typeof st.audio.master.gain === 'number') base.audioMasterGain = st.audio.master.gain;
+        if (st.audio.master && typeof st.audio.master.gain === 'number') base.audioMasterGain = Math.max(-60, st.audio.master.gain);
         base.audio = Object.keys(channels)
           .map(Number)
           .filter((id) => Number.isFinite(id) && channels[id])
@@ -347,7 +353,7 @@ class AtemManager extends EventEmitter {
             return {
               id,
               name: id >= 1000 ? 'MIC ' + (id - 1000) : (input && input.shortName) || 'IN ' + id,
-              gain: typeof c.gain === 'number' ? c.gain : 0,
+              gain: typeof c.gain === 'number' ? Math.max(-60, c.gain) : 0,
               mixOption: typeof c.mixOption === 'number' ? c.mixOption : 1
             };
           });
@@ -426,13 +432,67 @@ class AtemManager extends EventEmitter {
     return (a.state && a.state.video && a.state.video.mixEffects && a.state.video.mixEffects[0]) || {};
   }
 
-  /** If Fade to Black is on the output is black, so no transition could ever be seen. Turn it off first. */
-  async _clearFtb(a, me) {
+  // Fade to Black is a toggle, and the ATEM reports that a fade is running but not its direction.
+  // Work it out from the last command sent here, or else from where the last fade ended.
+  // shortcut: a fade reversed partway on another panel is missed, fix if the protocol ever reports direction.
+  _headingToBlack(a) {
     const ftb = this._meState(a).fadeToBlack;
-    if (ftb && (ftb.isFullyBlack || ftb.inTransition)) {
-      await a.fadeToBlack(me);
-      this._log('info', 'Fade to black was on, so it was turned off to bring the picture back');
+    const sent = this._ftbSent;
+    if (sent && performance.now() < sent.until) return sent.toBlack; // the reports can still be from before it
+    return ftb?.inTransition ? this._ftbToBlack ?? !this._ftbWasBlack : !!ftb?.isFullyBlack;
+  }
+
+  _trackFtb(a) {
+    const ftb = this._meState(a).fadeToBlack;
+    const sent = this._ftbSent;
+    if (ftb?.inTransition) {
+      // Keep inferred direction independent of a request that can still fail.
+      if (sent) sent.sawTransition = true;
+      if (sent?.until !== Infinity) this._ftbToBlack = this._headingToBlack(a);
+    } else {
+      this._ftbWasBlack = !!ftb?.isFullyBlack;
+      this._ftbToBlack = undefined;
+      // A bus update can repeat the starting endpoint during a rapid reversal.
+      if (sent && sent.until !== Infinity && sent.toBlack === this._ftbWasBlack &&
+          (sent.sawTransition || sent.startedBlack !== this._ftbWasBlack)) this._ftbSent = undefined;
     }
+  }
+
+  async _toggleFtb(a, me) {
+    if (this._ftbSent?.until === Infinity) throw Error('A Fade to Black command is still pending.');
+    const ftb = this._meState(a).fadeToBlack;
+    const previous = this._ftbSent;
+    const sent = this._ftbSent = {
+      toBlack: !this._headingToBlack(a), startedBlack: !!ftb?.isFullyBlack,
+      sawTransition: !!ftb?.inTransition, until: Infinity
+    };
+    try {
+      sent.done = a.fadeToBlack(me);
+      await sent.done;
+      sent.until = performance.now() + 1000;
+      if (this._ftbSent === sent) this._trackFtb(a);
+    } catch (e) {
+      if (this._ftbSent === sent) {
+        // A refused reversal does not undo the previously accepted toggle.
+        this._ftbSent = previous;
+        this._trackFtb(a);
+      }
+      throw e;
+    }
+  }
+
+  /** If Fade to Black is on the output is black, so no transition could ever be seen. Turn it off first. */
+  async _clearFtb(a, me, beforeClear) {
+    // Reversing an unconfirmed toggle could turn black ON if that toggle fails.
+    const session = this.sessionId;
+    while (this._ftbSent?.until === Infinity) {
+      await this._ftbSent.done;
+      this._requireSession(session);
+      beforeClear?.();
+    }
+    if (!this._headingToBlack(a)) return;
+    await this._toggleFtb(a, me);
+    this._log('info', 'Fade to black was on, so it was turned off to bring the picture back');
   }
 
   // A command acknowledgement can arrive before the switcher's state update.
@@ -441,7 +501,7 @@ class AtemManager extends EventEmitter {
     if (this._pendingTake?.session === session) throw Error('Another take is already pending. Check Program and Preview.');
     const initial = this._meState(a);
     const { programInput, previewInput } = initial;
-    const clearingBlack = initial.fadeToBlack?.isFullyBlack || initial.fadeToBlack?.inTransition;
+    let prepared = false;
     const pending = { session, cancelled: false };
     const check = () => {
       this._requireSession(session);
@@ -451,15 +511,19 @@ class AtemManager extends EventEmitter {
         throw Error('Program changed or is unavailable. Take stopped.');
       if (current.transitionPosition?.inTransition || current.transitionPosition?.handlePosition > 0)
         throw Error('A transition is already in progress. Take stopped.');
-      if (!clearingBlack && (current.fadeToBlack?.isFullyBlack || current.fadeToBlack?.inTransition))
+      if (prepared && this._headingToBlack(a))
         throw Error('Fade to Black changed. Take stopped.');
       return current.previewInput;
     };
     this._pendingTake = pending;
     try {
       check();
-      await this._clearFtb(a, me);
-      if (check() !== previewInput) throw Error('Preview changed while preparing the take.');
+      const checkPreview = () => {
+        if (check() !== previewInput) throw Error('Preview changed while preparing the take.');
+      };
+      await this._clearFtb(a, me, checkPreview);
+      prepared = true;
+      checkPreview();
       if (programInput === id) return;
       const deadline = performance.now() + 1000;
       const unconfirmed = () => Error('The ATEM did not confirm Preview. Check the selected input.');
@@ -571,12 +635,13 @@ class AtemManager extends EventEmitter {
         await this._autoTransition(a, me, session);
         break;
       case 'ftb':
-        await a.fadeToBlack(me);
+        await this._toggleFtb(a, me);
         break;
       case 'style':
         await a.setTransitionStyle({ nextStyle: clampInt(args.style, 0, 3) }, me);
         break;
       case 'rate': {
+        if (Number(args.style) > 3) throw new Error('The length of a Stinger comes from its clip. Set it in ATEM Software Control.');
         const frames = clampInt(args.frames, 1, 250);
         const style = clampInt(args.style === undefined ? 0 : args.style, 0, 3);
         const fn = RATE_SETTERS[style];

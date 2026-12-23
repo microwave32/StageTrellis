@@ -30,7 +30,8 @@ function installRoleFixture(bootstrap) {
   window.mediaCalls = 0;
   navigator.mediaDevices.getUserMedia = async () => { window.mediaCalls++; throw Error('Capture unavailable'); };
   window.EventSource = class extends EventTarget {
-    constructor() { super(); window.testFeed = this; }
+    static CLOSED = 2;
+    constructor() { super(); window.testFeed = this; this.readyState = 1; }
     close() {}
   };
   window.emit = (name, payload) => testFeed.dispatchEvent(new MessageEvent(name,{data:JSON.stringify(payload)}));
@@ -135,9 +136,122 @@ async function testRemoteRoles(port, initial, errors) {
         assert.equal(await js("document.querySelector('.joystick').getAttribute('aria-disabled')"),'true');
       }
       assert.equal(await js('mediaCalls'),0);
+      await js("testFeed.readyState=0;emit('error',null)");
+      const banner="document.querySelector('#app > [role=alert]').textContent";
+      assert.match(await js(banner),/Reconnecting automatically/);
+      const code = role==='camera' ? 403 : query ? 503 : 401;
+      await js(`window.fetch=async (url,options)=>{
+        if(url==='/' && options.method==='HEAD') return new Response(null,{status:${code}});
+        throw Error('Unexpected request');
+      }; testFeed.readyState=2;emit('error',null);hub.streamFailure().then(()=>true)`);
+      assert.match(await js(banner),code===503 ? /Live updates stopped/ : /Access refused.*Sign in/);
+      assert.equal(await js('Hub.serverOffline'),true);
     } finally { win.destroy(); }
   }
   console.log('Guest monitor and camera operator smoke passed at phone and tablet sizes');
+}
+
+async function testFaders(wc,js,wait,driver) {
+  const input = (method, params) => wc.debugger.sendCommand('Input.'+method,params);
+  wc.debugger.attach();
+  try {
+    await wc.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true});
+    // A slow drag sends twice (timer and change), so keep every request to await before resetting the level.
+    await js("(()=>{const send=window.fetch;window.faderRequests=[];window.fetch=(...a)=>{const r=send(...a);faderRequests.push(r);return r;};})()");
+    for (const [selector,level] of [['.ch .fader',driver.state.audio.channels[1]],['.master-audio .fader',driver.state.audio.master]]) {
+      const original=level.gain;
+      const slider="document.querySelector('"+selector+"')";
+      const {x,y,target} = await js(`(async()=>{
+        const s=${slider};
+        s.scrollIntoView({block:'center',behavior:'instant'});
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const b=s.getBoundingClientRect();
+        const x=Math.round(b.left+9+(b.width-18)*(s.valueAsNumber-s.min)/(s.max-s.min));
+        const y=Math.round(b.top+b.height/2);
+        if (document.elementFromPoint(x,y)!==s) throw Error('Fader not reachable: '+s.ariaLabel);
+        window.faderEvents=[];
+        for (const e of ['pointerup','pointercancel']) s.addEventListener(e,event=>{
+          if(event.isTrusted) faderEvents.push(event.pointerType+':'+e);
+        });
+        s.addEventListener('change',()=>faderEvents.push('change'));
+        return {x,y,target:Math.round(b.left+b.width*.35)};
+      })()`);
+      const mouse = (type,px=x) => input('dispatchMouseEvent',{type,x:px,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+      const touch = (type,px=x) => input('dispatchTouchEvent',{type,touchPoints:['touchStart','touchMove'].includes(type)?[{x:px,y}]:[]});
+      const report = async gain => {
+        level.gain=gain;
+        driver.handlers.stateChanged();
+        await wait(slider+'.valueAsNumber==='+gain);
+      };
+      await mouse('mousePressed');
+      await mouse('mouseReleased');
+      await wait("faderEvents.includes('mouse:pointerup')");
+      await report(-22);
+      await report(original);
+      await touch('touchStart');
+      await touch('touchCancel');
+      await wait("faderEvents.includes('touch:pointercancel')");
+      await report(-18);
+      await report(original);
+      await js('faderEvents.length=0');
+      await touch('touchStart');
+      await touch('touchMove',target);
+      await touch('touchEnd');
+      await wait("faderEvents.includes('touch:pointerup') && faderEvents.includes('change')");
+      await js('Promise.allSettled(faderRequests).then(()=>true)');
+      await wait((selector.startsWith('.ch')?'Hub.snapshot.audio[0].gain':'Hub.snapshot.audioMasterGain')+' < -25');
+      assert.ok(level.gain < -25,selector+' drag');
+      await report(original);
+    }
+    console.log('Chromium mouse release, touch cancel and touch drag passed on channel and master');
+  } finally {
+    await wc.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:false});
+    wc.debugger.detach();
+  }
+}
+
+async function testPopoutReload(wc,js,wait,feeds,driver) {
+  const children = [];
+  const created = child => children.push(child);
+  wc.setWindowOpenHandler(() => ({action:'allow',overrideBrowserWindowOptions:{show:false,webPreferences:{backgroundThrottling:false}}}));
+  wc.on('did-create-window',created);
+  async function until(check,label) {
+    for (let i=0;i<120;i++) {
+      if (await check()) return;
+      await new Promise(resolve=>setTimeout(resolve,60));
+    }
+    throw Error('Timed out waiting for '+label+' ('+children.length+' windows, '+feeds.size+' streams)');
+  }
+  async function open(panels) {
+    for (const panel of panels) assert.equal(await js("Hub.windows.popOut('"+panel+"').ok"),true);
+    await until(()=>children.length===panels.length && children.every(c=>!c.webContents.isLoading()),'child load');
+    const all = async expression => (await Promise.all(children.map(c=>c.webContents.executeJavaScript(expression)))).every(Boolean);
+    await until(()=>all("!!document.querySelector('.popout .panel') && hub.stream===opener.hub.stream && hub.stream.readyState===1"),'shared stream');
+    await until(()=>feeds.size===1,'one event connection');
+    const original=driver.state.video.mixEffects[0].previewInput;
+    const preview=original===4 ? 3 : 4;
+    await driver.changePreviewInput(preview);
+    await until(()=>all('Hub.snapshot.me?.preview==='+preview),'live child Preview');
+    await driver.changePreviewInput(original);
+    await wait('Hub.snapshot.me?.preview==='+original);
+  }
+  try {
+    await open(['switcher','audio','keys','multiview','ptz','log','cameras']);
+    const first=[...feeds][0];
+    const loaded=new Promise(resolve=>wc.once('did-finish-load',resolve));
+    wc.reload();
+    await loaded;
+    await wait("!!document.querySelector('.usk-slider input')");
+    await until(()=>children.every(c=>c.isDestroyed()) && !feeds.has(first),'reload cleanup');
+    children.length=0;
+    await open(['switcher']);
+    await js("Hub.windows.close('switcher')");
+    await until(()=>children[0].isDestroyed(),'replacement cleanup');
+    console.log('Seven pop-outs shared one stream, closed on reload and rejoined on replacement');
+  } finally {
+    wc.removeListener('did-create-window',created);
+    for (const c of children) if (!c.isDestroyed()) c.destroy();
+  }
 }
 
 async function testDesktopClose() {
@@ -241,6 +355,7 @@ async function run() {
     await win.loadURL('http://127.0.0.1:' + port);
     await wait("document.querySelector('.usk-slider input')?.value === '400'");
     await testRemoteRoles(port, await js('window.hub.bootstrap()'), errors);
+    await testPopoutReload(wc,js,wait,feeds,service.atem.atem);
     await require('./helpers/operator-controls')(service.atem.atem,js,wait);
     assert.equal(await js("navigator.permissions.query({name:'window-management'}).then(s=>s.state)"),'granted');
     const setLayout = value => js(`var layoutBox=document.querySelector('.desk-nav select');layoutBox.value='${value}';layoutBox.dispatchEvent(new Event('change'))`);
@@ -570,12 +685,16 @@ async function run() {
       }; true`);
     await click('Next — take to Program');
     await wait("window.preparingCamera===true");
+    await js("Hub.openSettings('rundown')");
+    const nextButton = "document.querySelector('.rundown-next button')";
+    assert.equal(await js(nextButton+".disabled && document.querySelector('.rundown-list').inert"),true);
     const oldSession = await js("Hub.snapshot.sessionId");
     service.atem.atem.handlers.disconnected();
     service.atem.atem.handlers.connected();
     await wait("Hub.snapshot.connected && Hub.snapshot.sessionId!=="+JSON.stringify(oldSession));
     await wait("document.querySelector('.cue-footer p').textContent.includes('Switcher connection changed')");
     assert.equal(await js("Hub.canUndoSwitch()"),false);
+    assert.equal(await js(nextButton+".disabled"),false);
     assert.equal(await js("document.querySelector('.cue-footer button').disabled"),true);
     assert.equal(await js("localStorage.getItem('stageTrellis.rundown.v1.cursor')"),'0');
     assert.equal(state.video.mixEffects[0].programInput,3);
@@ -600,8 +719,28 @@ async function run() {
     assert.equal(await js("localStorage.getItem('stageTrellis.rundown.v1.cursor')"),'0');
     assert.deepEqual(moves.filter(m=>m[1]==='recall'),Array(2).fill(['wide','recall',2]));
     await js("Hub.openSettings('rundown')");
+    for (const width of [390,820,1440]) {
+      win.setContentSize(width,844);
+      await fits();
+      assert.equal(await js("document.querySelector('.pane').scrollWidth<=document.querySelector('.pane').clientWidth"),true,'Rundown overflow at '+width);
+      assert.equal(await js("document.querySelector('.rundown-list button').offsetHeight>=44"),true);
+      assert.equal(await js(`(()=>{
+        const button=${nextButton};
+        const rect=button.getBoundingClientRect();
+        return rect.height>=56 && document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===button;
+      })()`),true,'Next unreachable at '+width);
+    }
+    win.setContentSize(1440,960);
+    await js(`Hub.panelDelay=(signal,ms)=>ms===0 ? new Promise(resolve=>{window.resumeCue=resolve}) : realDelay(signal,ms); true`);
     await click('Next — take to Program');
+    await wait("typeof window.resumeCue==='function'");
+    await js("Hub.openSettings('rundown');Hub.refreshSettingsUI()");
+    assert.equal(await js(nextButton+".disabled"),true);
+    await js("Hub.panelDelay=realDelay;resumeCue()");
     await wait("document.querySelector('.cue-footer p').textContent==='Completed Message'");
+    assert.equal(await js(nextButton+".disabled"),false);
+    assert.equal(await js("document.querySelector('.rundown-list li.current strong').textContent"),'Next · Closing');
+    assert.equal(await js("document.querySelector('#next-cue-name').textContent"),'Closing');
     assert.deepEqual(moves.filter(m=>m[1]==='recall'),Array(3).fill(['wide','recall',2]));
     assert.equal(state.video.mixEffects[0].programInput,1);
     assert.equal(state.video.mixEffects[0].previewInput,2);
@@ -615,6 +754,16 @@ async function run() {
     assert.equal(state.audio.channels[1].mixOption,2);
     assert.equal(state.video.downstreamKeyers[0].onAir,true);
     await js("Hub.closeSettings()");
+    // Pressing a fader without moving it must not stop it following the switcher.
+    await js(`for (const type of ['pointerdown','pointerup'])
+      document.querySelector('.ch .fader').dispatchEvent(new PointerEvent(type,{bubbles:true}))`);
+    state.audio.channels[1].gain=-22;
+    service.atem.atem.handlers.stateChanged();
+    await wait("document.querySelector('.ch .fader').value==='-22'");
+    state.audio.channels[1].gain=-6;
+    service.atem.atem.handlers.stateChanged();
+    await wait("document.querySelector('.ch .fader').value==='-6'");
+    await testFaders(wc,js,wait,service.atem.atem);
     // A completed request can resolve after lock and unlock. It must not trigger
     // the next command in a profile or delayed switch undo.
     assert.deepEqual(await js(`(async()=>{
@@ -915,6 +1064,12 @@ async function run() {
     await wait("!Hub.locked && Hub.snapshot.connected");
     await js("Hub.closeSettings(); window.hub.setSetting('multiview','mode','cameras')");
     await wait("!!document.querySelector('.title-overlay')");
+    // Unrelated settings must not rebuild the tiles, which restarts the cameras.
+    await js("window.keptTile=document.querySelector('.cmv-box');window.savedTally=Hub.settings.multiview.showTally;window.hub.setSetting('multiview','showTally',!savedTally)");
+    await wait("Hub.settings.multiview.showTally!==savedTally");
+    assert.equal(await js("keptTile.isConnected"),true);
+    await js("window.hub.setSetting('multiview','showTally',savedTally)");
+    await wait("Hub.settings.multiview.showTally===savedTally");
     await js(`navigator.mediaDevices.enumerateDevices=async()=>[{kind:'videoinput',deviceId:'test-card',label:'Demo HDMI'}];
       navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Denied','NotAllowedError')};
       Hub.openSettings('setup')`);
@@ -965,6 +1120,9 @@ async function run() {
       fs.writeFileSync(path.join(dir,'desk.png'),(await wc.capturePage()).resize({width:1000}).toPNG());
       console.log('Workspace preview',path.join(dir,'desk.png'));
     }
+    // The meter moves on animation frames, which a window that was never shown may not get.
+    win.setOpacity(0);
+    win.showInactive();
     await js("window.savedRate=Hub.virtual.prefs().ms; Hub.virtual.command('rate',{ms:1000});Hub.virtual.command('program',{id:1});Hub.virtual.command('preview',{id:2});Hub.virtual.command('auto')");
     await wait("document.querySelector('.take-readout.taking progress')?.value>0");
     await wait("Hub.currentSnap().me.program===2 && document.querySelector('.take-readout span').textContent==='Ready'");

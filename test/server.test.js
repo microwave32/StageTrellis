@@ -38,7 +38,7 @@ function waitForConnected(app) {
 }
 
 test('named operators require explicit roles, passwords and HTTPS',()=>{
-  const lanEnv={STAGETRELLIS_OPERATORS:'river=controller',STAGETRELLIS_PASSWORD_RIVER:'fixture'};
+  const lanEnv={STAGETRELLIS_OPERATORS:'river=controller',STAGETRELLIS_PASSWORD_RIVER:'fixture-password'};
   assert.throws(()=>createApp({lan:true,lanEnv}),/HTTPS/);
   for(const value of ['', 'river=director', 'controller=camera', 'river=controller,river=guest', 'river=controller,bay=guest']) {
     assert.throws(()=>createApp({lan:true,lanEnv:{...lanEnv,STAGETRELLIS_OPERATORS:value}}),/operator|OPERATORS|PASSWORD_BAY/);
@@ -46,7 +46,9 @@ test('named operators require explicit roles, passwords and HTTPS',()=>{
 });
 
 test('password mode requires HTTPS and restricts camera, guest and controller sessions', async () => {
-  assert.throws(() => createApp({ lan: true, cameraPassword: 'demo' }), /HTTPS/);
+  assert.throws(() => createApp({ lan: true, cameraPassword: 'twelve-chars' }), /HTTPS/);
+  assert.throws(() => createApp({ lan: true, cameraPassword: 'eleven-char' }), /at least 12 characters/);
+  assert.throws(() => createApp({ lan: true, lanEnv: { STAGETRELLIS_OPERATORS: 'river=controller', STAGETRELLIS_PASSWORD_RIVER: 'eleven-char' } }), /STAGETRELLIS_PASSWORD_RIVER.*at least 12 characters/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-tls-'));
   const tlsKey = path.join(dir, 'key.pem'), tlsCert = path.join(dir, 'cert.pem');
   const gitSSL = 'C:/Program Files/Git/usr/bin/openssl.exe';
@@ -57,7 +59,7 @@ test('password mode requires HTTPS and restricts camera, guest and controller se
     lanEnv:{STAGETRELLIS_OPERATORS:'river=controller, ash=controller, cam1=camera, bay=guest',
       STAGETRELLIS_PASSWORD_RIVER:'river-test-secret',STAGETRELLIS_PASSWORD_ASH:'ash-test-secret',
       STAGETRELLIS_PASSWORD_CAM1:'cam-test-secret',STAGETRELLIS_PASSWORD_BAY:'bay-test-secret'},
-    cameraPassword: 'move', guestPassword: 'read', controllerPassword: 'direct',
+    cameraPassword: 'move-the-cameras', guestPassword: 'read-the-status', controllerPassword: 'direct-the-show',
     visca: { run: async (_, action) => { sent.push(action); if (action==='move') return 'test-motion'; }, close() {} } });
   const request = (auth, method, args = []) => new Promise((resolve, reject) => {
     const req = require('https').request({ hostname:'127.0.0.1', port, method:'POST', path:'/rpc',
@@ -73,25 +75,29 @@ test('password mode requires HTTPS and restricts camera, guest and controller se
   try {
     app.store.setCameras([{ id:'cam', name:'Wide', ptz:{ type:'visca-raw', ip:'192.168.1.77' } }]);
     assert.equal((await request('camera:bad','bootstrap')).status,401);
-    const camera = await request('camera:move','bootstrap');
+    assert.equal((await request('private-typo:bad','bootstrap')).status,401);
+    const refused=JSON.parse((await request('controller:direct-the-show','bootstrap')).data).result.logs.filter(e=>/Refused a LAN sign-in/.test(e.message));
+    assert.equal(refused.length,1,'a run of wrong passwords makes one log line');
+    assert.doesNotMatch(refused[0].message,/bad|private-typo/);
+    const camera = await request('camera:move-the-cameras','bootstrap');
     assert.equal(JSON.parse(camera.data).result.accessRole,'camera');
     assert.doesNotMatch(camera.data,/192\.168\.1\.77/);
-    const moving = await request('camera:move','ptz',['cam','move',{pan:1}]);
+    const moving = await request('camera:move-the-cameras','ptz',['cam','move',{pan:1}]);
     assert.equal(moving.status,200);
     const {motionId}=JSON.parse(moving.data).result;
     assert.equal(motionId,'test-motion');
     const hold=['cam','hold',{axis:'move',motionId}];
-    assert.equal((await request('camera:move','ptz',hold)).status,200);
-    assert.equal((await request('guest:read','ptz',hold)).status,403);
-    assert.equal((await request('camera:move','ptz',['cam','image',{focusMode:'auto'}])).status,403);
-    assert.equal((await request('guest:read','ptz',['cam','image',{focusMode:'auto'}])).status,403);
+    assert.equal((await request('camera:move-the-cameras','ptz',hold)).status,200);
+    assert.equal((await request('guest:read-the-status','ptz',hold)).status,403);
+    assert.equal((await request('camera:move-the-cameras','ptz',['cam','image',{focusMode:'auto'}])).status,403);
+    assert.equal((await request('guest:read-the-status','ptz',['cam','image',{focusMode:'auto'}])).status,403);
     for (const method of ['atem','auditLog','quit','setSetting','saveCameras','importShow','factoryReset','ptz','exportMacro','restoreMacro','exportStills','findSwitchers','testSwitcher']) {
-      assert.equal((await request('camera:move',method,['cam','save'])).status,403);
-      assert.equal((await request('guest:read',method,['cam','save'])).status,403);
+      assert.equal((await request('camera:move-the-cameras',method,['cam','save'])).status,403);
+      assert.equal((await request('guest:read-the-status',method,['cam','save'])).status,403);
     }
-    assert.equal((await request('guest:read','ptz',['cam','move'])).status,403);
+    assert.equal((await request('guest:read-the-status','ptz',['cam','move'])).status,403);
     assert.deepEqual(sent,['move','hold']);
-    const audit = await request('controller:direct','auditLog');
+    const audit = await request('controller:direct-the-show','auditLog');
     assert.deepEqual(JSON.parse(audit.data).result.map(row=>row.action),['ptz:move']);
     assert.doesNotMatch(audit.data,/test-motion/);
     assert.equal(JSON.parse(audit.data).result.at(-1).role,'camera');
@@ -106,7 +112,7 @@ test('password mode requires HTTPS and restricts camera, guest and controller se
     assert.equal((await request('cam1:cam-test-secret','ptz',['cam','home'])).status,200);
     assert.equal((await request('river:river-test-secret','setSetting',['ptz','speed',3])).status,200);
     assert.equal((await request('ash:ash-test-secret','setSetting',['ptz','speed',4])).status,200);
-    const records=JSON.parse((await request('controller:direct','auditLog')).data).result;
+    const records=JSON.parse((await request('controller:direct-the-show','auditLog')).data).result;
     assert.deepEqual(records.slice(-3).map(row=>[row.operator,row.role,row.action]),[
       ['cam1','camera','ptz:home'],['river','controller','setSetting:ptz.speed'],['ash','controller','setSetting:ptz.speed']
     ]);
@@ -168,6 +174,7 @@ test('refuses to serve files outside the public folder', async () => {
       assert.strictEqual(res.status, 404, p);
     }
     assert.strictEqual((await fetch(base + '/nope.html')).status, 404);
+    assert.strictEqual((await fetch(base + '/%00')).status, 400);
   } finally {
     await app.close();
   }
@@ -238,6 +245,46 @@ test('audit log records successful controller actions without storing values', a
   } finally {
     await app.close();
   }
+});
+
+test('held joysticks and faders cannot push other actions out of the audit log', async t => {
+  const { app, base } = await boot({ visca: { run: async () => 'motion', close() {} } });
+  t.after(() => app.close());
+  app.store.setCameras([{ id: 'cam', name: 'Wide', ptz: { type: 'visca-raw', ip: '192.0.2.7' } }]);
+  await rpc(base, 'atem', ['cut', {}]);
+  await rpc(base, 'atem', ['cut', {}]);
+  for (let i = 0; i < 30; i++) {
+    await rpc(base, 'ptz', ['cam', 'move', { pan: 0.5, tilt: 0 }]);
+    await rpc(base, 'atem', ['audioGain', { id: 1, gain: -i }]);
+  }
+  await rpc(base, 'ptz', ['cam', 'home']);
+  const actions = (await rpc(base, 'auditLog')).body.result.map(row => row.action);
+  assert.deepEqual(actions, ['atem:cut', 'atem:cut', 'ptz:move', 'atem:audioGain', 'ptz:home']);
+});
+
+test('a command after a factory reset leaves no audit file behind', async t => {
+  const { app, base } = await boot();
+  t.after(() => app.close());
+  await rpc(base, 'setSetting', ['ptz', 'speed', 4]);
+  assert.equal((await rpc(base, 'factoryReset', ['RESET'])).body.result.ok, true);
+  await rpc(base, 'atem', ['cut', {}]);
+  assert.equal(fs.existsSync(path.join(path.dirname(app.store.file), 'audit.jsonl')), false);
+});
+
+test('guests can never take the last event streams from the desk', async t => {
+  const { app, port } = await boot({ lan: true, host: '127.0.0.1', lanEnv: {} });
+  t.after(() => app.close());
+  const open = headers => new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/events', headers }, res => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    t.after(() => { req.on('error', () => {}); req.destroy(); });
+  });
+  const remote = (key, role) => ({ Host: '192.168.1.20:' + port, Cookie: 'hubkey=' + key + '; hubrole=' + role });
+  const guests = [];
+  for (let i = 0; i < 40; i++) guests.push(await open(remote(app.guestKey, 'guest')));
+  assert.equal(guests.filter(code => code === 200).length, 30);
+  assert.equal(await open(remote(app.accessKey, 'controller')), 200);
+  assert.equal(await open({ Host: 'localhost:' + port }), 200);
 });
 
 test('audit recovers older entries and the first new entry after a partial write',async t=>{
@@ -352,6 +399,20 @@ test('ATEM commands go through and fail clearly when unknown', async () => {
   } finally {
     await app.close();
   }
+});
+
+test('an Ultra HD still fits in one request',async t=>{
+  const {app,base}=await boot();
+  t.after(()=>app.close());
+  await waitForConnected(app);
+  const driver=app.atem.atem;
+  driver.videoMode={width:3840,height:2160};
+  let size;
+  driver.uploadStill=async(slot,rgba)=>{size=rgba.length;};
+  driver.setMediaPlayerSource=async()=>{};
+  const pixels=Buffer.alloc(3840*2160*4).toString('base64');
+  assert.deepEqual((await rpc(base,'atemUploadStill',[3840,2160,pixels])).body.result,{ok:true});
+  assert.equal(size,3840*2160*4);
 });
 
 test('RPC rejects commands and stills sent from a stale ATEM session',async t=>{

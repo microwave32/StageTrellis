@@ -77,6 +77,11 @@
       return ftb.from + (ftb.to - ftb.from) * p;
     }
 
+    function finishFtb() {
+      ftb.duration = 0;
+      changed();
+    }
+
     // Fade to black hides everything, so cutting or fading to another source brings the picture back.
     function clearFtb() {
       clearTimeout(ftbTimer);
@@ -123,10 +128,7 @@
         const duration = Math.max(1, prefs.ms);
         ftb = { on: to === 1, from, to, start: now(), duration };
         clearTimeout(ftbTimer);
-        ftbTimer = setTimeout(() => {
-          ftb.duration = 0;
-          changed();
-        }, duration);
+        ftbTimer = setTimeout(finishFtb, duration);
       },
       style({ style }) {
         if (!STYLES.includes(style)) return;
@@ -144,6 +146,8 @@
     function apply(name, args) {
       const fn = Object.prototype.hasOwnProperty.call(commands, name) ? commands[name] : null;
       if (!fn) return false; // keys, macros and audio need a real ATEM
+      // Hidden windows run timers late. End a transition that is over first, or the windows disagree.
+      if (transition && now() - transition.start >= transition.duration) finish();
       fn(args || {});
       changed();
       return true;
@@ -158,11 +162,22 @@
       if (hasInput(m.program)) program = m.program;
       if (hasInput(m.preview)) preview = m.preview;
       if (m.prefs) Object.assign(prefs, loadPrefs({ getItem: () => JSON.stringify(m.prefs) }));
-      if (m.ftbOn) ftb = { on: true, from: 1, to: 1, start: 0, duration: 0 };
+      if (m.transition && hasInput(m.transition.from) && hasInput(m.transition.to)) {
+        transition = m.transition;
+        clearTimeout(timer);
+        timer = setTimeout(finish, transition.start + transition.duration - now());
+      }
+      // A window still running the previous version only sends its endpoint.
+      const endpoint = m.ftbOn ? 1 : 0;
+      ftb = m.ftb || { on: !!endpoint, from: endpoint, to: endpoint, start: 0, duration: 0 };
+      clearTimeout(ftbTimer);
+      if (ftb.duration) ftbTimer = setTimeout(finishFtb, ftb.start + ftb.duration - now());
     }
 
     function shareState() {
-      return { program, preview, ftbOn: ftb.on, prefs: { ...prefs } };
+      // Each window's clock starts when it opens, so send how long a fade or transition has run, not when it began.
+      const elapsed = (x) => x && { ...x, elapsed: now() - x.start };
+      return { program, preview, prefs: { ...prefs }, ftbOn: ftb.on, ftb: elapsed(ftb), transition: elapsed(transition) };
     }
 
     if (opts.channel) {
@@ -173,6 +188,7 @@
         else if (m.type === 'state' && m.state && !gotState) {
           gotState = true;
           incoming = m.state;
+          for (const x of [incoming.ftb, incoming.transition]) if (x) x.start = now() - x.elapsed;
           applyIncoming();
           changed();
         }

@@ -78,6 +78,7 @@ function createApp(opts = {}) {
   const tlsOptions = tlsKeyPath ? { key: fs.readFileSync(tlsKeyPath), cert: fs.readFileSync(tlsCertPath) } : null;
   const protocol = tlsOptions ? 'https' : 'http';
   const MAX_EVENT_CLIENTS = 40;
+  const MAX_GUEST_CLIENTS = 30; // the rest stay free for operators
   const store = new SettingsStore(opts.dataFile || defaultDataFile());
   if (store.recoveryMessage) store.settings.connection.autoConnect = false;
   const stillsDir = path.join(path.dirname(store.file), 'stills');
@@ -93,6 +94,7 @@ function createApp(opts = {}) {
     auditNeedsNewline = !!text && !text.endsWith('\n');
   } catch (_) { audit = []; }
   let reconnectTimer = null;
+  let lastRefusal = 0;
   let finding, testing;
   let heartbeat = null;
   let lastCpu = process.cpuUsage();
@@ -118,6 +120,7 @@ function createApp(opts = {}) {
   }
 
   function auditAction(role, operator, method, args) {
+    if (store._wiped) return; // a factory reset must not leave a new file behind
     if (method === 'ptz' && args[1] === 'hold') return; // Renewing an existing movement sends no new command.
     const actionNames = new Set(['saveCameras', 'importShow', 'uploadStill', 'removeStill', 'setActiveStill', 'atemUploadStill', 'ptz', 'setSetting', 'resetCategory', 'resetAll', 'atem']);
     if (!actionNames.has(method) && !['exportStills','exportMacro','restoreMacro'].includes(method)) return;
@@ -128,6 +131,9 @@ function createApp(opts = {}) {
     else if (method === 'setSetting' && typeof args[0] === 'string' && typeof args[1] === 'string') detail += ':' + args[0].slice(0, 32) + '.' + args[1].slice(0, 32);
     else if (method === 'resetCategory' && typeof args[0] === 'string') detail += ':' + args[0].slice(0, 32);
     const entry = { time: Date.now(), role, operator, action: detail };
+    // A held joystick or fader repeats many times a second and would push everything else out.
+    if (['ptz:move', 'ptz:zoom', 'atem:audioGain', 'atem:audioMasterGain'].includes(detail) &&
+        audit.some((row) => row.action === detail && row.operator === operator && row.role === role && entry.time - row.time < 10000)) return;
     audit.push(entry);
     if (audit.length > 500) audit = audit.slice(-500);
     try {
@@ -375,6 +381,11 @@ function createApp(opts = {}) {
       const password = split < 0 ? '' : credentials.slice(split + 1);
       const account=users.get(user);
       if (account && sameKey(password,account.password)) return {role:account.role,operator:user};
+      // Browsers first ask without credentials. One line per 10 seconds, so guessing cannot flood the log.
+      if (match && Date.now() - lastRefusal > 10000) {
+        lastRefusal = Date.now();
+        logLine('warn', 'Refused a LAN sign-in from ' + req.socket.remoteAddress);
+      }
       res.writeHead(401, { ...SECURITY_HEADERS, 'WWW-Authenticate': 'Basic realm="StageTrellis LAN", charset="UTF-8"', 'Cache-Control': 'no-store' });
       res.end('Enter your StageTrellis LAN account and password.');
       return false;
@@ -492,6 +503,7 @@ function createApp(opts = {}) {
     let pathname;
     try {
       pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+      if (pathname.includes('\0')) throw Error('Invalid path'); // fs.readFile throws on a null byte instead of reporting it
     } catch (e) {
       return send(res, 400, 'Bad request');
     }
@@ -535,7 +547,8 @@ function createApp(opts = {}) {
     let payload;
     try {
       const importing = role==='controller' && req.headers['x-stagetrellis-show']==='1';
-      payload = JSON.parse(await readBody(req, (importing ? MAX_STILLS*8+2 : 16) * 1024 * 1024));
+      // An Ultra HD still is 44 MB of base64 pixels.
+      payload = JSON.parse(await readBody(req, (importing ? MAX_STILLS*8+2 : role==='controller' ? 48 : 16) * 1024 * 1024));
       if (importing && payload?.method!=='importShow') throw Error('Invalid import method');
     } catch (e) {
       return send(res, 400, JSON.stringify({ ok: false, error: 'Bad request' }), 'application/json');
@@ -590,7 +603,8 @@ function createApp(opts = {}) {
 
     if (pathname === '/events' && req.method === 'GET') {
       if (!originOk(req)) return send(res, 403, 'Forbidden');
-      if (clients.size >= MAX_EVENT_CLIENTS) return send(res, 503, 'Too many open windows');
+      const guestsFull = identity.role === 'guest' && [...clients].filter((c) => c.role === 'guest').length >= MAX_GUEST_CLIENTS;
+      if (guestsFull || clients.size >= MAX_EVENT_CLIENTS) return send(res, 503, 'Too many open windows');
       res.writeHead(200, {
         ...SECURITY_HEADERS,
         'Content-Type': 'text/event-stream',
